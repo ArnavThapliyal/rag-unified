@@ -22,8 +22,8 @@ data/docket.sqlite*
 !data/**/.gitkeep
 !data/raw/*/
 
-# High-volume runtime logs. Tracked instead: logs/fetch_manifest.jsonl (provenance),
-# logs/runs/*.json (per-run summaries), data/metadata/ (cumulative metadata).
+# High-volume runtime logs (all of logs/ and data/metadata/ are ignored further down;
+# they are rebuilt by the pipeline and kept local only).
 logs/agent_run.log
 logs/events.jsonl
 logs/tool_guard.jsonl
@@ -52,3 +52,14 @@ data/processed/ocr/
 .env.*
 !.env.example
 config/.query_plan.lock
+
+# Runtime logs and state: rewritten by every collector run, kept local only.
+# Curated outputs stay tracked (data/processed/*.csv|jsonl, data/reference/) — tests and the processor read them.
+logs/*
+!logs/.gitkeep
+!logs/agent_sessions/
+data/metadata/*
+!data/metadata/.gitkeep
+data/processed/extraction_review.csv
+**/*.lock
+**/.*.lock
