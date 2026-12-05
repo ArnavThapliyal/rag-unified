@@ -96,6 +96,11 @@ MPS_EMPTY_CACHE_EVERY = _env("MPS_EMPTY_CACHE_EVERY", 50, int)  # encode calls b
 # On MPS every batch shape in use holds device memory permanently (see embedder.py), and the
 # largest shape dominates, and an 8B model needs a lot of activation memory per row, hence the small cap.
 MPS_MAX_BATCH_SIZE = _env("MPS_MAX_BATCH_SIZE", 8, int)
+# Fixed-shape padding of embedding batches (see embedder.py): auto = on for MPS, off elsewhere; on | off force it.
+# tools/mps_shape_probe.py measures whether this torch still needs it on MPS.
+EMBED_FIXED_SHAPES = _env("EMBED_FIXED_SHAPES", "auto", str).lower()
+# Token lengths are padded up to: 0 = the next power of two (64, 128, 256, ...); N = the next multiple of N.
+EMBED_TOKEN_BUCKET_STEP = _env("EMBED_TOKEN_BUCKET_STEP", 0, int)
 
 # ---- chunking ---------------------------------------------------------------
 
@@ -139,6 +144,21 @@ MP_START_METHOD = "spawn"
 # 48 GB Mac pushed it 31 GB into swap (2026-11-24).
 MAX_WORKERS = max(1, _env("MAX_WORKERS", 4, int))
 NUM_WORKERS = min(MAX_WORKERS, _env("NUM_WORKERS", max(1, (os.cpu_count() or 4) - 2), int))
+# ---- memory-leak checks during an ingest (pipeline/leakwatch.py) --------------------------------------------
+# Footprints are checked where leaks happen: the embedder after every encode call, each worker after every file,
+# the main process after every document, the machine every 5 s. A warning means memory rose by more than the
+# threshold above a process's baseline over several readings with no explained cause (a new batch shape is one).
+LEAK_CHECK = _env_bool("LEAK_CHECK", True)
+EMBEDDER_LEAK_MB = _env("EMBEDDER_LEAK_MB", 1500, int)
+WORKER_LEAK_MB = _env("WORKER_LEAK_MB", 1500, int)
+MAIN_LEAK_MB = _env("MAIN_LEAK_MB", 1000, int)
+# A worker whose footprint after a file is above this (or that leaks) is replaced by a fresh process. 0 disables.
+WORKER_RECYCLE_MB = _env("WORKER_RECYCLE_MB", 6000, int)
+# Below this % of free memory, workers wait before taking their next file (back-pressure instead of swap).
+# They resume at this + 5. 0 disables.
+MEMORY_PAUSE_FREE_PCT = _env("MEMORY_PAUSE_FREE_PCT", 10, int)
+MEMORY_LOG_EVERY_FILES = _env("MEMORY_LOG_EVERY_FILES", 25, int)  # one memory line in the log per N files
+
 # A worker that reports nothing for this long is killed and its file marked failed. 0 disables.
 WORKER_STALL_TIMEOUT_SECONDS = _env("WORKER_STALL_TIMEOUT_SECONDS", 1800, int)
 
