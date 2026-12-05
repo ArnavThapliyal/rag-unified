@@ -10,7 +10,7 @@ from stub_embedder import text_vector
 from config.settings import EMBEDDING_DIM
 
 KW = dict(ingested_at="2026-11-16T00:00:00+00:00", ingest_run_id="r1",
-          embedding_model="BAAI/bge-m3", pipeline_version="0.1.0")
+          embedding_model="Qwen/Qwen3-Embedding-8B", pipeline_version="0.1.0")
 
 
 def doc_id(n):

@@ -2,7 +2,7 @@
 Memory measurement for the ingest processes and the machine, without psutil.
 
 On Apple Silicon the number that matters is the process's *physical footprint* (what Activity Monitor shows as
-"Memory"): it includes GPU/MPS allocations in unified memory, which RSS does not (the bge-m3 embedder's RSS is
+"Memory"): it includes GPU/MPS allocations in unified memory, which RSS does not (the embedder's RSS is
 a fraction of its real 13-17 GB). Linux: RSS from /proc.
 
     footprint_mb(pid)     -> int | None

@@ -24,7 +24,8 @@ All configuration is in `config/settings.py`. Each setting below can be overridd
 | Setting | Default | Notes |
 |---|---|---|
 | `EMBEDDING_MODEL` | `Qwen/Qwen3-Embedding-8B` | Changing the model requires a new table (`LANCEDB_PATH`) |
-| `EMBEDDING_DIM` | `4096` | The model's output width; must match it. bge-m3 is 1024 |
+| `EMBEDDING_DIM` | `4096` | The model's output width; must match it |
+| `EMBEDDING_MODEL_PATH` | unset | A local folder holding the model; else the Hugging Face cache is used. Set with `./rag model use <folder>` |
 | `EMBED_QUERY_PROMPT` | `query` | sentence-transformers prompt added to search queries only; empty for models without prompts |
 | `EMBEDDING_DIM` | `1024` | Fixed |
 | `EMBED_DEVICE` | unset | Unset means auto: `cuda → mps → cpu`. Set `cuda`, `mps` or `cpu` to force |
