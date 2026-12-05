@@ -22,12 +22,13 @@ from __future__ import annotations
 
 import logging
 import re
+import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 from docling_core.types.doc import DocItemLabel, ListItem, SectionHeaderItem, TableItem, TextItem
 
-from config.settings import COMPUTE_BUDGET, PARSER_DEVICE, PARSER_THREADS, PDF_WINDOW_PAGES
+from config.settings import COMPUTE_BUDGET, OCR_ENGINE, OCR_LANGS, PARSER_DEVICE, PARSER_THREADS, PDF_WINDOW_PAGES
 from pipeline.schema import (
     BLOCK_CAPTION, BLOCK_CODE, BLOCK_FOOTNOTE, BLOCK_HEADER, BLOCK_LIST_ITEM,
     BLOCK_PARAGRAPH, BLOCK_TABLE, Block, ParseResult, TableData,
@@ -37,6 +38,18 @@ logger = logging.getLogger(__name__)
 
 _MAX_WARNING_DETAILS = 5
 _OCR_BACKEND = "torch"  # rapidocr on torch: CPU-safe in workers and needs no extra runtime
+
+
+def ocr_engine(requested: str = OCR_ENGINE) -> str:
+    """The OCR engine to use: 'tesseract' when asked for and installed, else 'rapidocr'."""
+    if requested == "rapidocr":
+        return "rapidocr"
+    if requested != "tesseract":
+        logger.warning(f"unknown OCR_ENGINE {requested!r}; using tesseract")
+    if shutil.which("tesseract"):
+        return "tesseract"
+    logger.warning("tesseract is not installed (brew install tesseract); OCR falls back to RapidOCR")
+    return "rapidocr"
 
 
 class Parser:
@@ -126,7 +139,7 @@ class Parser:
         from docling.datamodel.accelerator_options import AcceleratorOptions
         from docling.datamodel.base_models import InputFormat
         from docling.datamodel.pipeline_options import (
-            PdfPipelineOptions, RapidOcrOptions, TableFormerMode, TableStructureOptions,
+            PdfPipelineOptions, RapidOcrOptions, TableFormerMode, TableStructureOptions, TesseractCliOcrOptions,
         )
         from docling.document_converter import DocumentConverter, PdfFormatOption
 
@@ -142,7 +155,15 @@ class Parser:
             accelerator_options=AcceleratorOptions(device=PARSER_DEVICE, num_threads=PARSER_THREADS),
         )
         if use_ocr:
-            options.ocr_options = RapidOcrOptions(backend=_OCR_BACKEND)
+            if ocr_engine(str(self.compute_budget.get("ocr_engine", OCR_ENGINE)).lower()) == "tesseract":
+                # Whole-page OCR is right here: only page ranges that already came back with little text get OCRed,
+                # and _ocr_pages keeps the OCR text only when it holds more than the first parse.
+                options.ocr_options = TesseractCliOcrOptions(
+                    lang=[x for x in str(self.compute_budget.get("ocr_langs", OCR_LANGS)).split("+") if x],
+                    force_full_page_ocr=True,
+                )
+            else:
+                options.ocr_options = RapidOcrOptions(backend=_OCR_BACKEND)
 
         converter = DocumentConverter(
             allowed_formats=[InputFormat.PDF, InputFormat.DOCX, InputFormat.PPTX, InputFormat.HTML],

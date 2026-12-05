@@ -266,11 +266,11 @@ def main() -> None:
     if symbol:
         print(f"Symbol   : {symbol!r}")
     print(f"Limit (k): {k}")
-    print("Loading embedding model (bge-m3)...")
-
+    from config.settings import EMBEDDING_MODEL
     from pipeline.embedder import Embedder
 
-    vector = Embedder().encode([query])[0]
+    print(f"Loading embedding model ({EMBEDDING_MODEL})...")
+    vector = Embedder().encode_query([query])[0]
     search = table.search(vector).metric("cosine")
     if symbol:
         escaped_sym = symbol.replace("'", "''")

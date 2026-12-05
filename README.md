@@ -6,14 +6,14 @@ step and one loop that runs everything continuously.
 
 ```
 collector/   web research + fetching + parsing → master CSVs, universe DB, outbox batches   (was rag-collector)
-processor/   outbox batches → docling parse → chunk → bge-m3 → LanceDB; quant stage          (was rag-processor)
+processor/   outbox batches → docling parse → chunk → Qwen3-Embedding-8B → LanceDB; quant stage          (was rag-processor)
 unified/     step registry, `./rag` CLI, background step runs, the continuous scheduler
 agent/       the one agent: tool guard, shell-free runner, OS sandbox, session runner
 prompts/ .cline/ skills/ soul.md   what the agent reads
 ```
 
 The two halves keep their own Python environments (the collector is light; the processor needs
-docling/torch/bge-m3) and talk only through files: the collector writes immutable batches to
+docling/torch/Qwen3-Embedding-8B) and talk only through files: the collector writes immutable batches to
 `collector/data/export/`, the processor reads them. See [ARCHITECTURE.md](ARCHITECTURE.md); what was checked
 and what is still open: [AUDIT.md](AUDIT.md).
 

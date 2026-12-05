@@ -23,11 +23,13 @@ All configuration is in `config/settings.py`. Each setting below can be overridd
 
 | Setting | Default | Notes |
 |---|---|---|
-| `EMBEDDING_MODEL` | `BAAI/bge-m3` | Changing the model requires a new table |
+| `EMBEDDING_MODEL` | `Qwen/Qwen3-Embedding-8B` | Changing the model requires a new table (`LANCEDB_PATH`) |
+| `EMBEDDING_DIM` | `4096` | The model's output width; must match it. bge-m3 is 1024 |
+| `EMBED_QUERY_PROMPT` | `query` | sentence-transformers prompt added to search queries only; empty for models without prompts |
 | `EMBEDDING_DIM` | `1024` | Fixed |
 | `EMBED_DEVICE` | unset | Unset means auto: `cuda → mps → cpu`. Set `cuda`, `mps` or `cpu` to force |
 | `EMBED_BATCH_SIZE` | `64` | Texts per encode call |
-| `EMBED_FP16` | `false` | Off until bge-m3 quality in half precision is checked |
+| `EMBED_FP16` | `true` | Half precision on mps / cuda (the 8B model is ~16 GB in fp16, ~32 GB in fp32) |
 | `EMBED_QUEUE_MAX_BATCHES` | `8` | Capacity of the worker → embedder and embedder → main queues (backpressure) |
 | `EMBED_MAX_SEQ_LENGTH` | `1024` | Longest input, in tokens, the model encodes; longer text is truncated |
 | `MPS_EMPTY_CACHE_EVERY` | `50` | Encode calls between MPS cache releases |
@@ -37,7 +39,7 @@ All configuration is in `config/settings.py`. Each setting below can be overridd
 
 | Setting | Default | Notes |
 |---|---|---|
-| `CHUNK_SIZE_TOKENS` | `512` | In bge-m3 tokens. Starting point, to be tuned with a retrieval evaluation |
+| `CHUNK_SIZE_TOKENS` | `512` | In the embedding model's tokens. Starting point, to be tuned with a retrieval evaluation |
 | `CHUNK_OVERLAP_TOKENS` | `64` | |
 | `TABULAR_ROWS_PER_CHUNK` | `40` | Maximum rows per table chunk |
 | `TABULAR_MAX_ROWS_PER_FILE` | `2000000` | Rows beyond this are dropped with a warning |
@@ -74,10 +76,12 @@ All configuration is in `config/settings.py`. Each setting below can be overridd
 | Environment variable | Default | Notes |
 |---|---|---|
 | `ENABLE_ML_OCR` | `true` | Allow the OCR second pass |
-| `MAX_PAGES_FOR_OCR` | `150` | OCR is skipped when more low-text pages than this are found (counted per file as `pages_unindexed`). Only the low-text page ranges are OCRed, ~5.5 s per page on CPU |
+| `OCR_ENGINE` | `tesseract` | `tesseract` (CLI through docling; falls back to `rapidocr` with a warning when not installed) or `rapidocr` |
+| `OCR_LANGS` | `eng` | Tesseract languages joined with `+`, e.g. `eng+hin+mar` (needs `brew install tesseract-lang`) |
+| `MAX_PAGES_FOR_OCR` | `150` | OCR is skipped when more low-text pages than this are found (counted per file as `pages_unindexed`). Only the low-text page ranges are OCRed, about 1 s per page with tesseract |
 | `PDF_WINDOW_PAGES` | `40` | PDFs longer than this are converted in windows of this many pages, so a worker's memory does not grow with the document |
 | `SCOPE_SKIP_OFFER_DOCUMENTS` | `true` | Skip IPO offer documents (DRHP / RHP / prospectus) before parsing (`skipped_out_of_scope`). Off for batches whose manifest says `scope_target` listed / both |
-| `HF_OFFLINE_INGEST` | `true` | Ingest runs with `HF_HUB_OFFLINE=1` when bge-m3 and the docling models are already cached (a fresh install stays online to download them) |
+| `HF_OFFLINE_INGEST` | `true` | Ingest runs with `HF_HUB_OFFLINE=1` when the embedding model and the docling models are already cached (a fresh install stays online to download them) |
 | `MIN_CHARS_PER_PAGE_BEFORE_OCR` | `25` | A page with fewer characters counts as low-text |
 | `TABLE_STRUCTURE_MODE` | `accurate` | `fast` or `accurate` (docling TableFormer) |
 | `PARSER_DEVICE` | `cpu` | `cpu`, `auto`, `mps`, `cuda`. Keep `cpu` when running several workers |

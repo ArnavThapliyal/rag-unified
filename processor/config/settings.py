@@ -40,29 +40,36 @@ LOG_DIR = Path(_env("LOG_DIR", str(DATA_DIR / "logs")))
 
 # ---- vector store (contract with the LLM side) ----------------------------------
 
-LANCEDB_PATH = Path(_env("LANCEDB_PATH", str(DATA_DIR / "lancedb")))
+# lancedb_v3: Qwen3-Embedding-8B, 4096-dim vectors (SCHEMA_VERSION 3). The earlier bge-m3 table (1024 dims)
+# stays in data/lancedb as a rollback: LANCEDB_PATH=data/lancedb with EMBEDDING_MODEL=BAAI/bge-m3 EMBEDDING_DIM=1024.
+LANCEDB_PATH = Path(_env("LANCEDB_PATH", str(DATA_DIR / "lancedb_v3")))
 LANCEDB_TABLE = _env("LANCEDB_TABLE", "documents")
 DISTANCE_METRIC = "cosine"  # fixed by the contract; not env-overridable on purpose
 
 # ---- embedding --------------------------------------------------------------
 
-EMBEDDING_MODEL = _env("EMBEDDING_MODEL", "BAAI/bge-m3")
-EMBEDDING_DIM = 1024  # bge-m3 dense output; changing the model means a new table
+EMBEDDING_MODEL = _env("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-8B")
+# The model's output width. Fixed per table: changing the model or this means a new LANCEDB_PATH / table.
+EMBEDDING_DIM = _env("EMBEDDING_DIM", 4096, int)
+# sentence-transformers prompt name added to queries only (Qwen3-Embedding is instruction-tuned for queries;
+# documents are embedded without one). Empty for models without prompts, such as bge-m3.
+EMBED_QUERY_PROMPT = _env("EMBED_QUERY_PROMPT", "query", str)
 EMBED_DEVICE: Optional[str] = _env("EMBED_DEVICE", None) or None  # None -> auto: cuda -> mps -> cpu
 EMBED_BATCH_SIZE = _env("EMBED_BATCH_SIZE", 64, int)
-EMBED_FP16 = _env_bool("EMBED_FP16", False)  # off until bge-m3 quality in fp16 is checked
+EMBED_FP16 = _env_bool("EMBED_FP16", True)  # half precision on mps / cuda: an 8B model is ~32 GB in fp32, ~16 GB in fp16
 EMBED_QUEUE_MAX_BATCHES = _env("EMBED_QUEUE_MAX_BATCHES", 8, int)  # backpressure between workers and embedder
 # Longest input the model is asked to encode. Prose chunks stay under CHUNK_SIZE_TOKENS;
 # the headroom is for a single table row too wide to split.
 EMBED_MAX_SEQ_LENGTH = _env("EMBED_MAX_SEQ_LENGTH", 1024, int)
 MPS_EMPTY_CACHE_EVERY = _env("MPS_EMPTY_CACHE_EVERY", 50, int)  # encode calls between torch.mps.empty_cache()
 # On MPS every batch shape in use holds device memory permanently (see embedder.py), and the
-# largest shape dominates: 64 rows x 1024 tokens kept ~28 GB resident, 32 rows about half that.
-MPS_MAX_BATCH_SIZE = _env("MPS_MAX_BATCH_SIZE", 32, int)
+# largest shape dominates: with bge-m3, 64 rows x 1024 tokens kept ~28 GB resident, 32 rows about half that.
+# An 8B model needs far more activation memory per row, hence the smaller cap.
+MPS_MAX_BATCH_SIZE = _env("MPS_MAX_BATCH_SIZE", 8, int)
 
 # ---- chunking ---------------------------------------------------------------
 
-# Measured in tokens of EMBEDDING_MODEL's tokenizer. bge-m3 accepts 8192; these
+# Measured in tokens of EMBEDDING_MODEL's tokenizer (Qwen3-Embedding accepts 32k); these
 # are conservative starting points to be tuned against a retrieval eval.
 CHUNK_SIZE_TOKENS = _env("CHUNK_SIZE_TOKENS", 512, int)
 CHUNK_OVERLAP_TOKENS = _env("CHUNK_OVERLAP_TOKENS", 64, int)
@@ -116,11 +123,17 @@ VECTOR_INDEX_MIN_ROWS = _env("VECTOR_INDEX_MIN_ROWS", 50_000, int)
 
 # ---- parsing ----------------------------------------------------------------
 
-# OCR uses docling's RapidOCR default model (English + Chinese); Hindi is not covered.
+# OCR engine for low-text pages: 'tesseract' (the tesseract CLI through docling; falls back to rapidocr with a
+# warning when the binary is missing) or 'rapidocr' (docling's RapidOCR, English + Chinese models). Measured on
+# one standard A4 scanned page (tests/test_page_speed.py, 2026-12-05): RapidOCR 7.9 s and 18% of words read
+# correctly; tesseract about 1 s and 100%.
+OCR_ENGINE = _env("OCR_ENGINE", "tesseract", str).lower()
+# Tesseract languages joined with '+', e.g. eng+hin+mar (needs `brew install tesseract-lang`).
+OCR_LANGS = _env("OCR_LANGS", "eng", str)
 COMPUTE_BUDGET: Dict[str, object] = {
     "enable_ml_ocr": _env_bool("ENABLE_ML_OCR", True),
-    # OCR reads only the low-text pages (in page ranges), so the cost is per OCR page (~5.5 s on CPU), not
-    # a second parse of the whole file: a 140-page scan (125 OCR pages) takes about 12 minutes on one worker.
+    # OCR reads only the low-text pages (in page ranges), so the cost is per OCR page, not a second parse of
+    # the whole file.
     "max_pages_for_ocr": _env("MAX_PAGES_FOR_OCR", 150, int),
     "min_chars_per_page_before_ocr": _env("MIN_CHARS_PER_PAGE_BEFORE_OCR", 25, int),
     "table_structure_mode": _env("TABLE_STRUCTURE_MODE", "accurate", str),  # fast | accurate
@@ -162,8 +175,8 @@ QUANT_DB = Path(_env("QUANT_DB", str(DATA_DIR / "quant.sqlite3")))
 QUANT_VALUE_FIELD = _env("QUANT_VALUE_FIELD", "market_cap_cr", str)
 QUANT_TABLE = _env("QUANT_TABLE", "quant_factors")  # LanceDB table of Z-factors (no vectors)
 
-PIPELINE_VERSION = "0.1.0"  # bump when parse/clean/chunk behaviour changes
-SCHEMA_VERSION = 2          # bump when the LanceDB schema in pipeline/schema.py changes
+PIPELINE_VERSION = "0.2.0"  # bump when parse/clean/chunk behaviour changes
+SCHEMA_VERSION = 3          # bump when the LanceDB schema in pipeline/schema.py changes
 
 
 def ensure_dirs() -> None:

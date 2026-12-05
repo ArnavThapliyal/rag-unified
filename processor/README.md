@@ -3,7 +3,7 @@
 The **Processor** half of [rag-unified](../README.md) (collector → processor → LLM). Its Python package is
 `rag-processor`; from the repo root, `./rag step processor.<step>` runs its steps and `./rag loop` runs its watcher.
 
-It takes a folder of purchased files in mixed formats, parses, cleans, chunks and embeds them with `BAAI/bge-m3`, and appends the result to a LanceDB table that the LLM stage reads. Acquiring the data (Source) and answering questions (LLM) live elsewhere.
+It takes a folder of purchased files in mixed formats, parses, cleans, chunks and embeds them with `Qwen/Qwen3-Embedding-8B`, and appends the result to a LanceDB table that the LLM stage reads. Acquiring the data (Source) and answering questions (LLM) live elsewhere.
 
 Documents also arrive continuously from the [collector](../collector/README.md) (the Source: NSE delisting
 documents) through its outbox (`../collector/data/export/`); `main.py --watch` ingests each batch as it appears. A quant stage turns
@@ -17,7 +17,7 @@ flowchart LR
     route -->|csv, xlsx, xls, json| tab["tabular"]
     meta["metadata<br/>sidecar / batch files"] --> record
     parse --> clean["cleaner"] --> chunk["chunker"]
-    chunk --> embed["embedder<br/>bge-m3, 1024-dim"]
+    chunk --> embed["embedder<br/>Qwen3-Embedding-8B, 4096-dim"]
     tab --> embed
     embed --> record["build_record"] --> db[("LanceDB<br/>cosine")]
 ```
@@ -34,8 +34,8 @@ All pipeline stages are implemented and covered by tests.
 | Tabular files (CSV, XLSX, XLS, JSON), including one-row-per-record mode for price and fundamentals files | Done |
 | Vendor metadata resolution (everything optional) | Done |
 | Cleaner and token-based, table-aware chunker | Done |
-| bge-m3 embedding, normalised, `cuda → mps → cpu` | Done |
-| LanceDB `documents` table (1024-dim, cosine, 50 financial columns), append-only | Done |
+| Qwen3-Embedding-8B embedding (fp16 on mps / cuda), normalised, `cuda → mps → cpu` | Done |
+| LanceDB `documents` table in `data/lancedb_v3` (4096-dim, cosine, 50 financial columns), append-only | Done |
 | Multiprocessing: CPU parse/chunk workers and one embedding process | Done |
 
 Not yet done: a run over real purchased data, and tuning of chunk sizes against retrieval quality. Open items for the whole pipeline: [../AUDIT.md](../AUDIT.md). The earlier planning notes (`NEXT_STEPS_PLAN.md`, `HANDOFF.md`, `refactoring_flags.md`) are in git history.
@@ -47,7 +47,7 @@ brew install libmagic        # required by python-magic (content sniffing)
 uv sync                      # creates .venv from uv.lock (Python 3.11)
 ```
 
-The first run that parses a PDF downloads docling's layout and table models; the first embedding run downloads `BAAI/bge-m3` (about 2.3 GB) into the Hugging Face cache.
+The first run that parses a PDF downloads docling's layout and table models; the first embedding run downloads `Qwen/Qwen3-Embedding-8B` (about 16 GB) into the Hugging Face cache.
 
 ## Usage
 
@@ -163,7 +163,7 @@ Sanidhya's point-in-time store and Z-factor engine from Unified_Pipeline, moved 
 | Item | Value |
 |---|---|
 | Table | `documents` |
-| Vector column | `embedding`, fixed-size list of 1024 float32 (bge-m3 dense) |
+| Vector column | `embedding`, fixed-size list of 4096 float32 (Qwen3-Embedding-8B) |
 | Distance | cosine |
 | `doc_id` | first 32 hex chars of `sha256(file bytes)` |
 | `chunk_id` | first 32 hex chars of `sha256(doc_id \0 chunk_index \0 chunk text)` |
@@ -207,7 +207,7 @@ The embedding device is chosen automatically in the order `cuda → mps → cpu`
 
 ```bash
 uv run pytest               # fast tests; the embedding model is stubbed, nothing is downloaded
-RUN_SLOW=1 uv run pytest    # also the docling PDF/OCR tests and the real bge-m3 test (downloads models once)
+RUN_SLOW=1 uv run pytest    # also the docling PDF/OCR tests and the real embedding-model test (downloads models once)
 ```
 
 The `.rego` files under `tests/` are OPA policies for the LLM side and are run by `../.github/workflows/opatest.yml`. They are kept here because the schema's `allowed_roles` column must stay compatible with them.

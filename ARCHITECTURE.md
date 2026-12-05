@@ -10,7 +10,7 @@
                  └───────────────────────────┬────────────────────────────────┘
                                              │ READY batches (files + sidecars + universe snapshot)
                  ┌───────────────────────────▼──────── processor/ ────────────┐
-                 │ ingest: verify → docling/tabular → chunk → bge-m3 → LanceDB │
+                 │ ingest: verify → docling/tabular → chunk → Qwen3-Emb-8B → LanceDB│
                  │ quant-sync → quant-zfactor → quant_factors table            │
                  └────────────────────────────────────────────────────────────┘
 ```

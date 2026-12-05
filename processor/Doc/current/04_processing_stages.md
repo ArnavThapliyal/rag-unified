@@ -5,7 +5,7 @@
 ```mermaid
 flowchart LR
     main["main process<br/>accounting, LanceDB writes"] -->|file paths| pool["N CPU workers (spawn)<br/>route, metadata, parse,<br/>clean, chunk"]
-    pool -->|"chunk batches<br/>(bounded queue)"| emb["1 embedding process<br/>bge-m3 on cuda / mps / cpu"]
+    pool -->|"chunk batches<br/>(bounded queue)"| emb["1 embedding process<br/>Qwen3-Embedding-8B on cuda / mps / cpu"]
     emb -->|"chunks + vectors<br/>(bounded queue)"| main
 ```
 
@@ -13,7 +13,7 @@ flowchart LR
 |---|---|---|---|
 | Main | 1 | CPU | Starts the others, builds rows with `build_record`, writes to LanceDB, keeps the per-file accounting, builds indexes. Never imports torch. |
 | Parse/chunk worker | `NUM_WORKERS` | CPU | Everything in `pipeline/worker.py`: route, metadata, parse, clean, chunk, or stream tabular rows. |
-| Embedder | 1 | `cuda → mps → cpu` | The only process that loads bge-m3. Collects texts from all workers into one batch per encode call. |
+| Embedder | 1 | `cuda → mps → cpu` | The only process that loads the embedding model (Qwen3-Embedding-8B, fp16 on mps / cuda). Collects texts from all workers into one batch per encode call. |
 
 - Processes are started with `spawn`. Nothing is forked after torch or MPS is initialised.
 - Both queues are bounded (`EMBED_QUEUE_MAX_BATCHES`). When embedding is the bottleneck, workers block instead of filling memory.
@@ -57,7 +57,7 @@ A zip archive produces one status per member.
 - Block types: `header` (with level), `paragraph`, `list_item`, `table`, `caption`, `footnote`, `code`. Each block carries a `page_number`, or `None` for formats without pages.
 - Tables keep their structure as `TableData` (header + rows). A first row that looks like a header is promoted to the header.
 - Page headers and footers are in docling's furniture layer and are excluded.
-- **OCR is on demand.** A document is first parsed without OCR. If pages have fewer than `min_chars_per_page_before_ocr` characters and their count is within `max_pages_for_ocr`, the document is converted again with OCR (RapidOCR, torch backend). RapidOCR covers English and Chinese, not Hindi.
+- **OCR is on demand.** A document is first parsed without OCR. If pages have fewer than `min_chars_per_page_before_ocr` characters and their count is within `max_pages_for_ocr`, those page ranges are converted again with OCR: tesseract by default (`OCR_ENGINE`, languages in `OCR_LANGS`, English only unless `tesseract-lang` is installed), or RapidOCR (English and Chinese) with `OCR_ENGINE=rapidocr` or when tesseract is missing.
 - Docling runs on CPU with one thread (`PARSER_DEVICE`, `PARSER_THREADS`), so several workers can run side by side and the embedding process is the only user of the GPU/MPS device.
 
 ## Cleaner (`pipeline/cleaner.py`)
@@ -78,7 +78,7 @@ Whitespace is collapsed only in running text. Tables, list items and code are le
 
 `chunk_document(blocks, size_fn=token_counter())` returns `schema.Chunk` objects. It is a pure function.
 
-- **Sizes are in bge-m3 tokens.** `token_counter()` loads the model's tokenizer through the `tokenizers` package, which does not import torch. If the tokenizer cannot be loaded it falls back to a character estimate and logs a warning.
+- **Sizes are in the embedding model's tokens.** `token_counter()` loads the model's tokenizer through the `tokenizers` package, which does not import torch. If the tokenizer cannot be loaded it falls back to a character estimate and logs a warning.
 - No prose chunk exceeds `CHUNK_SIZE_TOKENS`. An oversized paragraph is split by sentence, then by word, then by character.
 - A level-1 or level-2 heading starts a new chunk. Deeper headings stay inline. A heading is never left as the last line of a chunk.
 - Consecutive chunks inside a section overlap by up to `CHUNK_OVERLAP_TOKENS`. There is no overlap across a section boundary or a table.
