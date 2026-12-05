@@ -205,3 +205,17 @@ def test_encode_query_uses_the_models_query_prompt(monkeypatch):
     seen.clear()
     e.encode_query(["delisting price"])
     assert seen == ["delisting price"]
+
+
+def test_token_buckets_powers_of_two_and_steps():
+    from pipeline.embedder import _token_bucket
+
+    assert [_token_bucket(n, 1024) for n in (10, 64, 65, 300, 900, 2000)] == [64, 64, 128, 512, 1024, 2000]
+    assert [_token_bucket(n, 1024, step=64) for n in (10, 64, 65, 300, 1000)] == [64, 64, 128, 320, 1024]
+
+
+def test_fixed_shapes_setting(monkeypatch):
+    for value, device, expected in (("auto", "mps", True), ("auto", "cpu", False), ("off", "mps", False),
+                                    ("on", "cpu", True)):
+        monkeypatch.setattr(emb, "EMBED_FIXED_SHAPES", value)
+        assert emb._fixed_shapes_default(device) is expected
