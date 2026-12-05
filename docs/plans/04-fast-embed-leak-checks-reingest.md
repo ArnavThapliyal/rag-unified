@@ -116,3 +116,25 @@ Plans that were rejected or replaced (the first bge-m3 profile version, the earl
 3. `RUN_SLOW=1 tests/test_page_speed.py -s`: the new embed time per page vs 4.09 s.
 4. A small real ingest (30 files into a temp `LANCEDB_PATH`, `WORKER_RECYCLE_MB` low enough to force one recycle): the summary shows `leak_checks`, a recycle, no false leak warnings, and all files indexed once.
 5. Full re-ingest: no unexpected failures, memory stays out of swap (or pauses show in the summary), and `./rag status` shows the v3 row count.
+
+---
+
+## Results (filled in as implemented)
+
+**Step 1, padding: no speed-up, and padding stays as it is.** Probe, 2026-12-05, torch 2.12, Qwen3-Embedding-8B, 30 calls, each scenario in a fresh process (`audit_runs/perf/mps_shapes_20261205.csv`):
+
+| Scenario | Calls | Memory | Shapes |
+|---|---|---|---|
+| A: no padding | stopped at 11 | 20.7 → 33.0 GB (~1.1 GB per new shape) | every call new |
+| B: powers of two (kept) | 30 | flat, about 23.6 GB | 4 |
+| C: 64-token steps | stopped at 27 | 20.9 → 35.0 GB | 12 |
+
+`EMBED_FIXED_SHAPES` and `EMBED_TOKEN_BUCKET_STEP` exist; the defaults are unchanged. A first probe run was invalid: all scenarios ran in one process, so B and C inherited A's memory. That run was redone.
+
+**Step 2, leak checks: test ingest of 30 real files** (3 workers, real 8B model, temporary table, `WORKER_RECYCLE_MB=2500` to force a recycle):
+- 29 indexed, 1 skipped, 0 failed, 892 chunks, 874 s (about 0.98 s per chunk).
+- **Recycle:** worker 1 was replaced at 2,520 MB after a large PDF; no file was lost.
+- **Embedder:** peak 24.3 GB, flagged at +4.2 GB with 7 shapes. After the cache release it was back at 21.3 GB. It was device cache, not a leak. The check now re-measures after the release and logs "not a leak" in that case (unit-tested).
+- **Main process:** flat at about 190 MB. No pauses; swap +488 MB.
+
+**Step 3a, per-table ledger:** done and tested. The old ledger entry for batch `20261124-182029` no longer counts for `lancedb_v3`.

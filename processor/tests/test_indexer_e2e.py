@@ -259,3 +259,36 @@ def test_low_memory_pauses_workers_and_resumes_with_hysteresis(tmp_path, monkeyp
     free["pct"] = 16
     run.check_pressure(pause)
     assert not pause.is_set() and run.leak_report()["pauses"]["count"] == 1
+
+
+def test_embedder_watch_tells_released_cache_from_a_leak(monkeypatch, caplog):
+    import logging
+
+    class FakeEmbedder:
+        shapes_used = {(8, 256)}
+        released = 0
+
+        def _empty_cache(self):
+            FakeEmbedder.released += 1
+
+    def run(readings):
+        it = iter(readings)
+        monkeypatch.setattr(indexer_mod.memwatch, "footprint_mb", lambda pid: next(it))
+        watch = indexer_mod._EmbedderWatch(FakeEmbedder())
+        watch.trend = indexer_mod.Trend("embedder", threshold_mb=1000, warmup=2, window=2)
+        while True:
+            try:
+                watch.check()
+            except StopIteration:
+                return watch.report()
+
+    caplog.set_level(logging.INFO, logger="pipeline.indexer")
+    # memory jumps 3 GB, and after the cache release it is back near the baseline: cache, not a leak
+    cached = run([10000, 10000, 10000, 13000, 13000, 10100, 10100])
+    assert cached["cache_released"] == 1 and cached["suspects"] == 0
+    assert "not a leak" in caplog.text
+    caplog.clear()
+    # memory stays up after the release: reported as a possible leak
+    leaked = run([10000, 10000, 10000, 13000, 13000, 12900, 12900])
+    assert leaked["cache_released"] == 0 and leaked["suspects"] == 1
+    assert "did not bring it down" in caplog.text

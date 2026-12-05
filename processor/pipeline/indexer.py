@@ -84,6 +84,7 @@ class _EmbedderWatch:
         self.embedder = embedder
         self.trend = Trend("embedder", EMBEDDER_LEAK_MB)
         self.shapes = 0
+        self.released = 0  # times a suspected leak turned out to be device cache (released, memory came back)
 
     def check(self) -> None:
         if not LEAK_CHECK:
@@ -91,15 +92,27 @@ class _EmbedderWatch:
         shapes = len(getattr(self.embedder, "shapes_used", ()) or ())
         cause = f"{shapes - self.shapes} new batch shape(s)" if shapes > self.shapes else None
         self.shapes = shapes
-        msg = self.trend.add(memwatch.footprint_mb(os.getpid()), cause=cause)
-        if msg:
-            logger.warning(f"{msg}; {shapes} batch shape(s) in use; releasing the device cache")
-            empty = getattr(self.embedder, "_empty_cache", None)
-            if callable(empty):
-                empty()
+        mb = memwatch.footprint_mb(os.getpid())
+        msg = self.trend.add(mb, cause=cause)
+        if not msg:
+            return
+        empty = getattr(self.embedder, "_empty_cache", None)
+        after = None
+        if callable(empty):
+            empty()
+            after = memwatch.footprint_mb(os.getpid())
+        if mb and after is not None and mb - after >= self.trend.threshold_mb // 2:
+            self.released += 1  # memory came back: device cache held by a large batch, not a leak
+            logger.info(f"embedder: {mb} MB, {mb - after} MB of it was device cache and was released "
+                        f"(now {after} MB; {shapes} batch shape(s) in use): not a leak")
+            self.trend.suspects -= 1
+            self.trend.add(after, cause="device cache released")
+        else:
+            logger.warning(f"{msg}; {shapes} batch shape(s) in use; releasing the device cache did not bring it "
+                           f"down (now {after} MB)")
 
     def report(self) -> Dict[str, Any]:
-        return {**self.trend.report(), "batch_shapes": self.shapes}
+        return {**self.trend.report(), "batch_shapes": self.shapes, "cache_released": self.released}
 
 
 # =============================================================================
