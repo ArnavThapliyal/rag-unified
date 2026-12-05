@@ -34,7 +34,9 @@ All configuration is in `config/settings.py`. Each setting below can be overridd
 | `EMBED_QUEUE_MAX_BATCHES` | `8` | Capacity of the worker → embedder and embedder → main queues (backpressure) |
 | `EMBED_MAX_SEQ_LENGTH` | `1024` | Longest input, in tokens, the model encodes; longer text is truncated |
 | `MPS_EMPTY_CACHE_EVERY` | `50` | Encode calls between MPS cache releases |
-| `MPS_MAX_BATCH_SIZE` | `32` | Upper limit on the batch size when the device is MPS; larger batches hold much more device memory |
+| `MPS_MAX_BATCH_SIZE` | `8` | Upper limit on the batch size when the device is MPS; larger batches hold much more device memory |
+| `EMBED_FIXED_SHAPES` | `auto` | Pad embedding batches to fixed shapes: `auto` = on for MPS (needed, see `tools/mps_shape_probe.py`), off elsewhere; `on` / `off` force it |
+| `EMBED_TOKEN_BUCKET_STEP` | `0` | Padded token lengths: `0` = powers of two (64, 128, 256, …); `N` = multiples of N. On MPS keep `0`: 64-token steps grew memory with every new shape (measured 2026-12-05) |
 
 ## Chunking
 
@@ -64,6 +66,11 @@ All configuration is in `config/settings.py`. Each setting below can be overridd
 | `NUM_WORKERS` | CPU count − 2, at most `MAX_WORKERS` | Parse/chunk workers. Two cores are left for the main and embedding processes. `0` = single process |
 | `MAX_WORKERS` | 4 | Hard ceiling on parse/chunk workers; `NUM_WORKERS` and `--workers` above it are lowered to it (each docling worker takes 1–5 GB) |
 | `WORKER_STALL_TIMEOUT_SECONDS` | `1800` | A worker silent for this long is killed and its file marked failed. `0` disables |
+| `LEAK_CHECK` | `true` | Memory-leak checks during an ingest (see 04_processing_stages.md, "Memory-leak checks") |
+| `EMBEDDER_LEAK_MB` / `WORKER_LEAK_MB` / `MAIN_LEAK_MB` | `1500` / `1500` / `1000` | Growth above a process's baseline, sustained over several readings with no explained cause, that is reported as a possible leak |
+| `WORKER_RECYCLE_MB` | `6000` | A worker whose footprint after a file is above this (or that leaks) is replaced by a fresh process. `0` disables |
+| `MEMORY_PAUSE_FREE_PCT` | `10` | Below this % of free memory, workers wait before their next file; they resume at +5 %. `0` disables |
+| `MEMORY_LOG_EVERY_FILES` | `25` | One memory line in the log every N files |
 
 ## Writing
 
@@ -137,7 +144,7 @@ Scanned PDFs dominate run time. These settings trade quality for speed:
 | Setting | Default | Meaning |
 |---|---|---|
 | `COLLECTOR_OUTBOX` | `../collector/data/export` (else `../rag-collector/data/export`) | the collector's outbox that `--watch` and `steps ingest` read |
-| `BATCH_LEDGER` | `data/processed_batches.jsonl` | one line per batch attempt (status, files, chunks, out-of-scope files, unindexed pages, triage summary, measured memory peaks) |
+| `BATCH_LEDGER` | `data/processed_batches.jsonl` | one line per batch attempt (status, files, chunks, out-of-scope files, unindexed pages, triage summary, memory peaks and leak checks). Each entry names its vector table (`LANCEDB_PATH` + schema version): a batch counts as done only for that table, so a new table ingests every batch again |
 | `TRIAGE_DIR` | `data/triage` | `<run_id>.csv` per ingest: type, size, pages, low-text pages, size class, cost estimate, offer-document flag per file |
 | `DENYLIST_FILE` | `data/denylist.txt` | doc_ids `processor.purge --yes` removed; never indexed again (`skipped_denylisted`) |
 | `BATCH_MAX_ATTEMPTS` | `3` | attempts for a batch with failed files before it is given up |

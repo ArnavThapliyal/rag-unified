@@ -39,6 +39,22 @@ A zip archive produces one status per member.
 - An embedding error is retried per file, so one bad text fails one file, not the whole batch.
 - If the embedding process cannot start or dies, the run stops with an error. Nothing half-written is left behind (see the vector store below).
 
+### Memory-leak checks (`pipeline/leakwatch.py`)
+
+Footprints (Activity Monitor's "Memory", MPS memory included) are checked where leaks happen, during the run:
+
+| Where | When | A leak looks like | What happens |
+|---|---|---|---|
+| Embedder | after every encode call | memory rising with **no** new batch shape (new shapes explain growth on MPS) | WARNING, the device cache is released |
+| Each worker | after every file, after `gc.collect()` | the after-file baseline rising across files, or above `WORKER_RECYCLE_MB` | the worker exits cleanly and a fresh one takes its place |
+| Main process | after every document is written | steady growth | WARNING |
+| The machine | every 5 s | free memory below `MEMORY_PAUSE_FREE_PCT` | workers wait before their next file (files in progress finish); they resume at +5 % |
+
+Every `MEMORY_LOG_EVERY_FILES` files a line in the log shows the embedder, worker and main footprints, free memory
+and swap. The run summary (and the batch ledger entry) has `memory.leak_checks`: the embedder and main-process
+trends (start, baseline, peak, last, growth, suspects), each worker's after-file footprints, recycles with their
+reasons, pauses (count, seconds) and the change in swap. `LEAK_CHECK=false` turns the checks off.
+
 ### Known limits
 
 - A zip archive is a single task: its members are processed one after another by the worker that picked it up. A large archive of scanned PDFs occupies one worker for a long time.
@@ -128,7 +144,7 @@ With `content_kind="table"` and these keys, a later job can select all table chu
 - Vectors are L2-normalised, so cosine distance equals one minus the dot product.
 - Texts are sorted by length and encoded in batches of `EMBED_BATCH_SIZE`; results come back in the input order.
 - On an out-of-memory error the batch size is halved and the batch retried; the smaller size is kept for the rest of the run.
-- **Fixed shapes on MPS.** Apple's MPS backend keeps memory for every distinct batch shape (rows × tokens) and never releases it; with naturally varying batches its memory grew to about 60 GB within a few dozen calls. On MPS every batch is therefore padded to one of at most 15 shapes (4, 16 or `MPS_MAX_BATCH_SIZE` rows; 64 to 1024 tokens in powers of two), which keeps memory flat. Padding does not change the vectors.
+- **Fixed shapes on MPS.** Apple's MPS backend keeps memory for every distinct batch shape (rows × tokens) and never releases it. Measured again on torch 2.12 with Qwen3-Embedding-8B (`tools/mps_shape_probe.py`, 2026-12-05, 30 calls of 8 texts at random lengths, each scenario in a fresh process): without padding memory grew 20.7 → 33.0 GB in 11 calls (about 1.1 GB per new shape); padding to 64-token steps grew 20.9 → 35.0 GB over 12 shapes; padding to powers of two stayed flat at about 23.6 GB with 4 shapes. So on MPS every batch is padded to powers of two (64, 128, 256, … tokens; rows 4 or `MPS_MAX_BATCH_SIZE`), which keeps memory flat. The padding costs time (about a third of the embed time on a single page) but finer steps or none are not affordable in memory. Padding does not change the vectors. Rerun the probe after a torch upgrade.
 - If the device is out of memory even for a single text, the embedder moves to CPU and carries on, slowly, so the run still completes.
 - Inputs longer than `EMBED_MAX_SEQ_LENGTH` tokens are truncated by the model. Prose chunks are always shorter; only a single very wide table row can reach it.
 - Half precision is used only with `EMBED_FP16=true` on CUDA.

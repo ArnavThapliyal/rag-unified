@@ -21,7 +21,7 @@ from typing import Any, List, Optional, Sequence
 import numpy as np
 
 from config.settings import (
-    EMBED_BATCH_SIZE, EMBED_DEVICE, EMBED_FP16, EMBED_MAX_SEQ_LENGTH, EMBED_QUERY_PROMPT, EMBEDDING_DIM, EMBEDDING_MODEL,
+    EMBED_BATCH_SIZE, EMBED_DEVICE, EMBED_FIXED_SHAPES, EMBED_FP16, EMBED_TOKEN_BUCKET_STEP, EMBED_MAX_SEQ_LENGTH, EMBED_QUERY_PROMPT, EMBEDDING_DIM, EMBEDDING_MODEL,
     MPS_EMPTY_CACHE_EVERY, MPS_MAX_BATCH_SIZE,
 )
 
@@ -59,11 +59,23 @@ def _row_bucket(rows: int, batch_size: int) -> int:
     return next((b for b in _ROW_BUCKETS if rows <= b < batch_size), batch_size)
 
 
-def _token_bucket(tokens: int, maximum: int) -> int:
-    bucket = _MIN_TOKEN_BUCKET
-    while bucket < tokens:
-        bucket *= 2
+def _token_bucket(tokens: int, maximum: int, step: int = 0) -> int:
+    """Padded length for `tokens`: the next power of two from 64 (step 0) or the next multiple of `step`."""
+    if step > 0:
+        bucket = max(step, -(-tokens // step) * step)
+    else:
+        bucket = _MIN_TOKEN_BUCKET
+        while bucket < tokens:
+            bucket *= 2
     return max(tokens, min(bucket, maximum))
+
+
+def _fixed_shapes_default(device: str) -> bool:
+    if EMBED_FIXED_SHAPES in ("on", "true", "1", "yes"):
+        return True
+    if EMBED_FIXED_SHAPES in ("off", "false", "0", "no"):
+        return False
+    return device == "mps"
 
 
 class Embedder:
@@ -102,7 +114,7 @@ class Embedder:
         reported = dimension()
         if reported != EMBEDDING_DIM:
             raise ValueError(f"{EMBEDDING_MODEL} produces {reported}-dim vectors; the schema expects {EMBEDDING_DIM}")
-        self._fixed_shapes = (self.device == "mps") if fixed_shapes is None else fixed_shapes
+        self._fixed_shapes = _fixed_shapes_default(self.device) if fixed_shapes is None else fixed_shapes
         if self.device == "mps":
             self.batch_size = min(self.batch_size, max(1, MPS_MAX_BATCH_SIZE))
 
@@ -184,7 +196,7 @@ class Embedder:
         padded = list(batch) + [batch[-1]] * (rows - len(batch))  # filler rows are dropped below
         features = (getattr(model, "preprocess", None) or model.tokenize)(padded)
         tokens = features["input_ids"].shape[1]
-        target = _token_bucket(tokens, int(getattr(model, "max_seq_length", tokens) or tokens))
+        target = _token_bucket(tokens, int(getattr(model, "max_seq_length", tokens) or tokens), EMBED_TOKEN_BUCKET_STEP)
         if target > tokens:
             tokenizer = getattr(model, "tokenizer", None)
             pad_id = getattr(tokenizer, "pad_token_id", None) or 0
