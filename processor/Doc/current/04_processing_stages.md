@@ -122,7 +122,7 @@ With `content_kind="table"` and these keys, a later job can select all table chu
 
 ## Embedder (`pipeline/embedder.py`)
 
-`Embedder().encode(texts)` returns a float32 matrix of shape `(n, 1024)`.
+`Embedder().encode(texts)` returns a float32 matrix of shape `(n, 4096)` (`EMBEDDING_DIM`); `encode_query()` does the same for search queries, with the model's query prompt.
 
 - Device: `EMBED_DEVICE` if set, otherwise `cuda`, then `mps`, then `cpu`.
 - Vectors are L2-normalised, so cosine distance equals one minus the dot product.

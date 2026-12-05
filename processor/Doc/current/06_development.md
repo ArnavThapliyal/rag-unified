@@ -28,7 +28,8 @@ pipeline/
   cleaner.py                boilerplate removal
   chunker.py                Blocks -> Chunks
   tabular.py                csv/xlsx/xls/json and in-document tables -> table Chunks
-  embedder.py               bge-m3 vectors
+  embedder.py               Qwen3-Embedding-8B vectors
+  model_locator.py          where the model is loaded from; ./rag model
   vector_store.py           LanceDB writer
   schema.py                 ChunkRecord, ids, build_record, parser IR
 tests/
@@ -42,12 +43,12 @@ Doc/current/                this documentation
 
 ```bash
 uv run pytest               # fast tests, no model downloads
-RUN_SLOW=1 uv run pytest    # plus docling on real PDFs (text + scanned) and the real bge-m3 model
+RUN_SLOW=1 uv run pytest    # plus docling on real PDFs (text + scanned) and the real embedding model
 ```
 
 | File | Covers |
 |---|---|
-| `test_schema.py` | ids, 1024-dim fixed vector, cosine, LanceDB round-trip with and without metadata, the 50 financial columns, coercion |
+| `test_schema.py` | ids, 4096-dim fixed vector, cosine, LanceDB round-trip with and without metadata, the 50 financial columns, coercion |
 | `test_type_router.py` | content sniffing, mislabelled files, zip lifetime and safety |
 | `test_metadata.py` | missing/malformed metadata, aliases, precedence, nearest-directory resolution |
 | `test_tabular.py` | header repetition, whole rows, encodings, truncation, record mode, table ordinals, bad rows |

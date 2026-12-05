@@ -8,6 +8,8 @@
     ./rag loop [options]              continuous pipeline (./rag loop --help)
     ./rag agent [prompt file]         agent sessions on their own (agent/run_agent.sh)
     ./rag doctor                      environments, services and the sandbox
+    ./rag model [status|locate|use <folder>|download [--to <folder>]]
+                                      the embedding model (not in the repo): where it is, find it, point at it, get it
     ./rag <tool> [args]               the collector's agent tools (job, web_search, add_queries, …), as the agent
                                       runs them: ./rag job start --max-queries 8  ==  (cd collector && .venv/bin/python scripts/job.py …)
 """
@@ -112,6 +114,17 @@ def cmd_tool(tool: str, argv: list[str]) -> int:
                            env=registry.env_for(), stdin=subprocess.DEVNULL)
 
 
+def cmd_model(argv: list[str]) -> int:
+    """The processor's model locator, in the processor's environment (it needs huggingface_hub to download)."""
+    py = registry.python_for("processor")
+    if not py.exists():
+        print(f"the processor environment is missing; set it up with: {registry.repo('processor')['setup']}",
+              file=sys.stderr)
+        return 2
+    return subprocess.run([str(py), "-m", "pipeline.model_locator", *argv], cwd=ROOT / "processor",
+                          env=registry.env_for()).returncode
+
+
 def cmd_doctor() -> int:
     checks = {}
     for repo in ("collector", "processor"):
@@ -125,14 +138,12 @@ def cmd_doctor() -> int:
     if registry.python_for("processor").exists():
         res = registry.run("processor.health", [], stderr=subprocess.DEVNULL, timeout=300)[1]
         checks["processor health"] = "ok" if res["status"] == "ok" else res.get("reason") or res["status"]
-        # agent sessions run offline against a read-only HF cache (run_agent.sh): the model must already be there
-        r = subprocess.run([str(registry.python_for("processor")), "-c",
-                            "from config.settings import EMBEDDING_MODEL as m; from huggingface_hub import "
-                            "snapshot_download as d; d(m, local_files_only=True)"],
+        # agent sessions run offline against a read-only HF cache (run_agent.sh): the model must already be local
+        r = subprocess.run([str(registry.python_for("processor")), "-m", "pipeline.model_locator", "status"],
                            cwd=ROOT / "processor", env={**registry.env_for(), "HF_HUB_OFFLINE": "1"},
                            capture_output=True, text=True, timeout=120)
-        checks["embedding model cached"] = "ok" if r.returncode == 0 else \
-            "missing: run `./rag step processor.health` or one ingest outside the agent to download it"
+        checks["embedding model"] = "ok" if r.returncode == 0 else \
+            "missing or incomplete: see `./rag model status` (get it: ./rag model download, or ./rag model use <folder>)"
     if sys.platform == "darwin" and registry.python_for("collector").exists():
         r = subprocess.run([str(registry.python_for("collector")), str(ROOT / "agent" / "sandbox.py"), "--check"],
                            capture_output=True, text=True)
@@ -173,6 +184,8 @@ def main(argv: list[str] | None = None) -> int:
         os.execv("/bin/bash", ["bash", str(ROOT / "agent" / "run_agent.sh"), *rest])
     if cmd == "doctor":
         return cmd_doctor()
+    if cmd == "model":
+        return cmd_model(rest)
     if cmd in TOOLS:
         return cmd_tool(cmd, rest)
     print(f"unknown command {cmd!r}\n\n{__doc__.strip()}", file=sys.stderr)

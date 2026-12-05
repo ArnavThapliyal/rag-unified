@@ -16,7 +16,6 @@ product. There is no deduplication here: every chunk it is given is embedded.
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any, List, Optional, Sequence
 
 import numpy as np
@@ -83,18 +82,18 @@ class Embedder:
             self._fixed_shapes = bool(fixed_shapes)
             return
 
-        # For models that ship pickled weights only: without this, transformers starts a background thread
-        # that downloads a multi-GB safetensors conversion and keeps the process from exiting until it is done.
-        os.environ.setdefault("DISABLE_SAFETENSORS_CONVERSION", "1")
         import torch
         from sentence_transformers import SentenceTransformer
 
+        from pipeline.model_locator import model_source
+
         self.device = device or resolve_device()
         half = EMBED_FP16 and self.device in ("cuda", "mps")
-        logger.info(f"loading {EMBEDDING_MODEL} on {self.device}{' in fp16' if half else ''}")
+        source = model_source()  # a local folder (EMBEDDING_MODEL_PATH or the HF cache), else the repo id
+        logger.info(f"loading {EMBEDDING_MODEL} from {source} on {self.device}{' in fp16' if half else ''}")
         # Left padding: last-token pooling (Qwen3-Embedding) reads the final position, which must be a real token.
         self._model = SentenceTransformer(
-            EMBEDDING_MODEL, device=self.device,
+            source, device=self.device,
             model_kwargs={"torch_dtype": torch.float16} if half else {},
             processor_kwargs={"padding_side": "left"},
         )

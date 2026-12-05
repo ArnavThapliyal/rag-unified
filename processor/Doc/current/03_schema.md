@@ -8,7 +8,7 @@ The contract with the LLM stage is defined once, in `pipeline/schema.py`, as the
 |---|---|---|
 | Database path | `data/lancedb` (`LANCEDB_PATH`) | `config/settings.py` |
 | Table | `documents` (`LANCEDB_TABLE`) | `config/settings.py` |
-| Embedding model | `BAAI/bge-m3`, dense output | `EMBEDDING_MODEL` |
+| Embedding model | `Qwen/Qwen3-Embedding-8B`, 4096 dims | `EMBEDDING_MODEL` |
 | Vector column | `embedding`: fixed-size list of **1024** float32 | `Vector(EMBEDDING_DIM)` |
 | Distance metric | **cosine** | `DISTANCE_METRIC`, `VECTOR_INDEX_KWARGS` |
 
@@ -22,7 +22,7 @@ table.search(query_vector).metric("cosine").limit(10)      # LLM side
 
 The Processor builds the cosine vector index at the end of a run once the table has at least `VECTOR_INDEX_MIN_ROWS` rows; smaller tables are searched by exact scan. A search that omits the metric on an unindexed table uses L2. Vectors are L2-normalised at embedding time, so L2 and cosine rank identically, but readers should still set cosine explicitly.
 
-Query vectors must come from the same model (`BAAI/bge-m3`, dense output) and should be normalised the same way.
+Query vectors must come from the same model (`Qwen/Qwen3-Embedding-8B`) with its `query` prompt (`Embedder.encode_query`) and be normalised the same way.
 
 The Arrow field for the vector is technically nullable, so `build_record` enforces the dimension: a vector that is not exactly 1024 long raises `ValueError`.
 

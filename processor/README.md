@@ -43,11 +43,27 @@ Not yet done: a run over real purchased data, and tuning of chunk sizes against 
 ## Setup
 
 ```bash
-brew install libmagic        # required by python-magic (content sniffing)
-uv sync                      # creates .venv from uv.lock (Python 3.11)
+brew install libmagic tesseract   # python-magic (content sniffing); tesseract for OCR of scanned pages
+uv sync                           # creates .venv from uv.lock (Python 3.11)
 ```
 
-The first run that parses a PDF downloads docling's layout and table models; the first embedding run downloads `Qwen/Qwen3-Embedding-8B` (about 16 GB) into the Hugging Face cache.
+The first run that parses a PDF downloads docling's layout and table models.
+
+**The embedding model is not in the repository** (`Qwen/Qwen3-Embedding-8B`, about 16 GB). Get it once:
+
+```bash
+uv run python -m pipeline.model_locator download            # into the Hugging Face cache (resumable)
+uv run python -m pipeline.model_locator download --to DIR   # or into a folder of your choice
+uv run python -m pipeline.model_locator locate              # find copies already on this machine
+uv run python -m pipeline.model_locator use DIR             # use a folder you already have
+uv run python -m pipeline.model_locator status              # where it will be loaded from
+```
+
+(From the repository root the same commands are `./rag model download|locate|use|status`.) `use` validates the
+folder and saves `EMBEDDING_MODEL_PATH=DIR` in `processor/.env`, a local, uncommitted settings file read at start-up;
+real environment variables override it. With no path set, the copy in the Hugging Face cache is used. Coming
+from the earlier bge-m3 version: get the model, then ingest again; the new table is `data/lancedb_v3` and the old
+`data/lancedb` is no longer read.
 
 ## Usage
 

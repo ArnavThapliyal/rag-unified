@@ -32,6 +32,33 @@ def _env_bool(name: str, default: bool) -> bool:
 
 BASE_DIR = Path(__file__).parent.parent
 CONFIG_DIR = BASE_DIR / "config"
+
+
+def load_env_file(path: Path) -> Dict[str, str]:
+    """Read KEY=VALUE lines from a local settings file into os.environ. Real environment variables win; blank
+    lines and # comments are skipped; values may be quoted. Returns what the file set."""
+    loaded: Dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return loaded
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key, value = key.strip().removeprefix("export ").strip(), value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+            value = value[1:-1]
+        if key and key not in os.environ:
+            os.environ[key] = value
+            loaded[key] = value
+    return loaded
+
+
+# processor/.env (gitignored): local settings such as EMBEDDING_MODEL_PATH, written by `./rag model use`.
+ENV_FILE = Path(os.environ.get("PROCESSOR_ENV_FILE") or BASE_DIR / ".env")
+load_env_file(ENV_FILE)
 DATA_DIR = Path(_env("DATA_DIR", str(BASE_DIR / "data")))
 
 INPUT_DIR = Path(_env("INPUT_DIR", str(DATA_DIR / "input")))      # purchased files land here
@@ -40,19 +67,23 @@ LOG_DIR = Path(_env("LOG_DIR", str(DATA_DIR / "logs")))
 
 # ---- vector store (contract with the LLM side) ----------------------------------
 
-# lancedb_v3: Qwen3-Embedding-8B, 4096-dim vectors (SCHEMA_VERSION 3). The earlier bge-m3 table (1024 dims)
-# stays in data/lancedb as a rollback: LANCEDB_PATH=data/lancedb with EMBEDDING_MODEL=BAAI/bge-m3 EMBEDDING_DIM=1024.
+# lancedb_v3: Qwen3-Embedding-8B, 4096-dim vectors (SCHEMA_VERSION 3). Tables from earlier pipeline versions
+# (data/lancedb) are not read; ingest again to build this one.
 LANCEDB_PATH = Path(_env("LANCEDB_PATH", str(DATA_DIR / "lancedb_v3")))
 LANCEDB_TABLE = _env("LANCEDB_TABLE", "documents")
 DISTANCE_METRIC = "cosine"  # fixed by the contract; not env-overridable on purpose
 
 # ---- embedding --------------------------------------------------------------
 
-EMBEDDING_MODEL = _env("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-8B")
+# The model is not in the repository: download it (`./rag model download`) or point at a folder that already has
+# it (`./rag model use /path`, which sets EMBEDDING_MODEL_PATH in processor/.env). See pipeline/model_locator.py.
+EMBEDDING_MODEL = _env("EMBEDDING_MODEL", "Qwen/Qwen3-Embedding-8B")  # name recorded in every row
+EMBEDDING_MODEL_PATH: Optional[Path] = (Path(_env("EMBEDDING_MODEL_PATH", "", str)).expanduser()
+                                        if _env("EMBEDDING_MODEL_PATH", "", str) else None)
 # The model's output width. Fixed per table: changing the model or this means a new LANCEDB_PATH / table.
 EMBEDDING_DIM = _env("EMBEDDING_DIM", 4096, int)
 # sentence-transformers prompt name added to queries only (Qwen3-Embedding is instruction-tuned for queries;
-# documents are embedded without one). Empty for models without prompts, such as bge-m3.
+# documents are embedded without one). Empty disables it.
 EMBED_QUERY_PROMPT = _env("EMBED_QUERY_PROMPT", "query", str)
 EMBED_DEVICE: Optional[str] = _env("EMBED_DEVICE", None) or None  # None -> auto: cuda -> mps -> cpu
 EMBED_BATCH_SIZE = _env("EMBED_BATCH_SIZE", 64, int)
@@ -63,8 +94,7 @@ EMBED_QUEUE_MAX_BATCHES = _env("EMBED_QUEUE_MAX_BATCHES", 8, int)  # backpressur
 EMBED_MAX_SEQ_LENGTH = _env("EMBED_MAX_SEQ_LENGTH", 1024, int)
 MPS_EMPTY_CACHE_EVERY = _env("MPS_EMPTY_CACHE_EVERY", 50, int)  # encode calls between torch.mps.empty_cache()
 # On MPS every batch shape in use holds device memory permanently (see embedder.py), and the
-# largest shape dominates: with bge-m3, 64 rows x 1024 tokens kept ~28 GB resident, 32 rows about half that.
-# An 8B model needs far more activation memory per row, hence the smaller cap.
+# largest shape dominates, and an 8B model needs a lot of activation memory per row, hence the small cap.
 MPS_MAX_BATCH_SIZE = _env("MPS_MAX_BATCH_SIZE", 8, int)
 
 # ---- chunking ---------------------------------------------------------------
