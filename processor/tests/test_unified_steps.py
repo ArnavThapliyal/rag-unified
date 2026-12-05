@@ -290,3 +290,17 @@ def test_read_only_steps_run_while_their_lock_is_held(tmp_path):
 
     with stepkit.step_lock(tmp_path, "status"):
         assert stepkit.run_step("status", lambda: stepkit.result("status", "ok"), None)["status"] == "ok"
+
+
+def test_ledger_is_per_vector_table_so_a_new_table_ingests_old_batches_again(env, monkeypatch):
+    d = make_batch(env["outbox"], "20260101-000000", {"a/n.html": (NOTICE.encode(), NOTICE_META)})
+    # a ledger from before entries named their table (the earlier 1024-dim pipeline): done there, pending here
+    batches.append_ledger({"batch_id": d.name, "status": "ok"})
+    assert [p.name for p in batches.pending_batches(env["outbox"])] == [d.name]
+
+    entry = batches.ingest_batch(d, env["run"])
+    assert entry["status"] == "ok" and entry["table"] == batches.table_key()
+    assert batches.pending_batches(env["outbox"]) == []          # done for this table
+
+    monkeypatch.setattr(batches, "LANCEDB_PATH", env["tmp"] / "another_table")
+    assert [p.name for p in batches.pending_batches(env["outbox"])] == [d.name]  # a new table starts over

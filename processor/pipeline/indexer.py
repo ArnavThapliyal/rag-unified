@@ -26,6 +26,7 @@ workers=0 runs the same steps inline in this process (tests, debugging).
 
 from __future__ import annotations
 
+import gc
 import logging
 import multiprocessing as mp
 import os
@@ -40,10 +41,13 @@ from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 
 from config.settings import (
+    EMBEDDER_LEAK_MB, LEAK_CHECK, MAIN_LEAK_MB, MEMORY_LOG_EVERY_FILES, MEMORY_PAUSE_FREE_PCT, WORKER_LEAK_MB,
+    WORKER_RECYCLE_MB,
     EMBED_QUEUE_MAX_BATCHES, EMBEDDING_MODEL, MAX_WORKERS, MP_START_METHOD, NUM_WORKERS, PIPELINE_VERSION, SCRATCH_DIR,
     SCOPE_SKIP_OFFER_DOCUMENTS, TRIAGE_DIR, WORKER_STALL_TIMEOUT_SECONDS, WRITE_MAX_ROWS_PER_ADD,
 )
 from pipeline import memwatch, triage
+from pipeline.leakwatch import Trend
 from pipeline.schema import Chunk, SourceDocument, build_record
 from pipeline.vector_store import VectorStore
 from pipeline.worker import (
@@ -56,6 +60,7 @@ logger = logging.getLogger(__name__)
 MSG_EMBED_ERROR = "embed_error"
 MSG_FATAL = "fatal"
 MSG_STOP = "stop"
+MSG_MEMORY = "memory"  # embedder -> main, just before MSG_STOP: its leak-check report
 
 _POLL_SECONDS = 0.2
 _MEMORY_SAMPLE_SECONDS = 5.0
@@ -69,6 +74,45 @@ def _default_embedder() -> Any:
     from pipeline.embedder import Embedder  # imported here so only the embedding process loads torch
 
     return Embedder()
+
+
+class _EmbedderWatch:
+    """Leak check for the embedding process, after every encode call. Growth that comes with new batch shapes
+    (MPS keeps memory per shape) is explained; growth without one is a suspected leak: warn and free the cache."""
+
+    def __init__(self, embedder: Any):
+        self.embedder = embedder
+        self.trend = Trend("embedder", EMBEDDER_LEAK_MB)
+        self.shapes = 0
+        self.released = 0  # times a suspected leak turned out to be device cache (released, memory came back)
+
+    def check(self) -> None:
+        if not LEAK_CHECK:
+            return
+        shapes = len(getattr(self.embedder, "shapes_used", ()) or ())
+        cause = f"{shapes - self.shapes} new batch shape(s)" if shapes > self.shapes else None
+        self.shapes = shapes
+        mb = memwatch.footprint_mb(os.getpid())
+        msg = self.trend.add(mb, cause=cause)
+        if not msg:
+            return
+        empty = getattr(self.embedder, "_empty_cache", None)
+        after = None
+        if callable(empty):
+            empty()
+            after = memwatch.footprint_mb(os.getpid())
+        if mb and after is not None and mb - after >= self.trend.threshold_mb // 2:
+            self.released += 1  # memory came back: device cache held by a large batch, not a leak
+            logger.info(f"embedder: {mb} MB, {mb - after} MB of it was device cache and was released "
+                        f"(now {after} MB; {shapes} batch shape(s) in use): not a leak")
+            self.trend.suspects -= 1
+            self.trend.add(after, cause="device cache released")
+        else:
+            logger.warning(f"{msg}; {shapes} batch shape(s) in use; releasing the device cache did not bring it "
+                           f"down (now {after} MB)")
+
+    def report(self) -> Dict[str, Any]:
+        return {**self.trend.report(), "batch_shapes": self.shapes, "cache_released": self.released}
 
 
 # =============================================================================
@@ -91,6 +135,15 @@ class _Run:
         self._finished: Set[ItemKey] = set()
         self._dead_paths: Set[str] = set()       # delivered files whose worker died
         self.mem: Dict[str, Any] = {"embedder_peak_mb": 0, "worker_peak_mb": 0, "file_peak_mb": {}}
+        self.mem_now: Dict[str, Any] = {}           # latest sample, for the periodic log line
+        self.main_trend = Trend("main process", MAIN_LEAK_MB)
+        self.embedder_report: Optional[Dict[str, Any]] = None
+        self.worker_after_file: Dict[int, List[int]] = {}   # worker -> footprint after each of its files
+        self.recycles: List[Dict[str, Any]] = []
+        self.pauses = {"count": 0, "seconds": 0.0}
+        self._paused_since: Optional[float] = None
+        start = memwatch.system_memory()
+        self._swap_start = start.get("swap_used_mb")
 
     def sample_memory(self, embedder_pid: Optional[int], workers: Dict[int, Any], current: Dict[int, str]) -> None:
         """Physical footprint (incl. GPU memory on Apple Silicon) of the embedder and each worker; the per-file
@@ -105,6 +158,69 @@ class _Run:
             name = Path(current.get(worker_id, "")).name
             if name:
                 self.mem["file_peak_mb"][name] = max(self.mem["file_peak_mb"].get(name, 0), mb)
+        self.mem_now = {"embedder_mb": memwatch.footprint_mb(embedder_pid) if embedder_pid else None,
+                        "workers_mb": [memwatch.footprint_mb(p.pid) for p in workers.values() if p.pid]}
+
+    # ---- memory-leak checks ------------------------------------------------------------
+
+    def check_pressure(self, pause: Any) -> None:
+        """Every sample: below MEMORY_PAUSE_FREE_PCT free, hold the workers before their next file (pause is an
+        mp.Event they wait on); release them at the threshold + 5."""
+        if not (LEAK_CHECK and MEMORY_PAUSE_FREE_PCT and pause is not None):
+            return
+        free = memwatch.system_memory().get("free_pct")
+        if free is None:
+            return
+        self.mem_now["free_pct"] = free
+        if self._paused_since is None and free < MEMORY_PAUSE_FREE_PCT:
+            pause.set()
+            self._paused_since = time.monotonic()
+            self.pauses["count"] += 1
+            logger.warning(f"memory low ({free}% free < {MEMORY_PAUSE_FREE_PCT}%): workers wait before their next "
+                           "file; files in progress finish")
+        elif self._paused_since is not None and free >= MEMORY_PAUSE_FREE_PCT + 5:
+            pause.clear()
+            waited = time.monotonic() - self._paused_since
+            self.pauses["seconds"] += waited
+            self._paused_since = None
+            logger.info(f"memory back to {free}% free: workers resume (paused {waited:.0f} s)")
+
+    def on_worker_memory(self, worker_id: int, mb: int) -> None:
+        self.worker_after_file.setdefault(worker_id, []).append(mb)
+
+    def on_recycle(self, worker_id: int, reason: str) -> None:
+        self.recycles.append({"worker": worker_id, "reason": reason})
+        logger.warning(f"worker {worker_id} replaced by a fresh process: {reason}")
+
+    def _check_main(self) -> None:
+        if not LEAK_CHECK:
+            return
+        msg = self.main_trend.add(memwatch.footprint_mb(os.getpid()))
+        if msg:
+            logger.warning(msg)
+        done = len(self.results)
+        if MEMORY_LOG_EVERY_FILES and done % MEMORY_LOG_EVERY_FILES == 0:
+            sysmem = memwatch.system_memory()
+            logger.info(f"memory after {done} files: embedder {self.mem_now.get('embedder_mb')} MB, workers "
+                        f"{self.mem_now.get('workers_mb')} MB, main {self.main_trend.report()['last_mb']} MB, "
+                        f"{sysmem.get('free_pct')}% free, swap {sysmem.get('swap_used_mb')} MB")
+
+    def leak_report(self) -> Dict[str, Any]:
+        if self._paused_since is not None:
+            self.pauses["seconds"] += time.monotonic() - self._paused_since
+            self._paused_since = None
+        workers = {}
+        for wid, series in self.worker_after_file.items():
+            t = Trend(f"worker {wid}", WORKER_LEAK_MB)
+            for mb in series:
+                t.add(mb)
+            workers[str(wid)] = {"files": len(series), "first_mb": series[0], "last_mb": series[-1],
+                                 "max_mb": max(series)}
+        swap_end = memwatch.system_memory().get("swap_used_mb")
+        return {"embedder": self.embedder_report, "main": self.main_trend.report(), "workers_after_file": workers,
+                "recycles": self.recycles, "pauses": {"count": self.pauses["count"],
+                                                      "seconds": round(self.pauses["seconds"], 1)},
+                "swap_change_mb": None if (swap_end is None or self._swap_start is None) else swap_end - self._swap_start}
 
     # ---- messages ----------------------------------------------------------------
 
@@ -184,6 +300,7 @@ class _Run:
         self._written.pop(key, None)
         self.results.append(result)
         self._log(result)
+        self._check_main()
 
     def on_worker_lost(self, path: Optional[str], reason: str) -> None:
         """A worker died or was killed while on `path`; nothing more will arrive for that file."""
@@ -243,7 +360,7 @@ class _Run:
             "missing_metadata": dict(missing),
             "memory": {"embedder_peak_mb": self.mem["embedder_peak_mb"], "worker_peak_mb": self.mem["worker_peak_mb"],
                        "top_files_mb": dict(sorted(self.mem["file_peak_mb"].items(), key=lambda kv: -kv[1])[:5]),
-                       "system_end": memwatch.system_memory()},
+                       "system_end": memwatch.system_memory(), "leak_checks": self.leak_report()},
         }
 
 
@@ -297,7 +414,7 @@ def _get(q: Any, timeout: Optional[float] = None) -> Any:
 
 
 def _worker_main(worker_id: int, task_q: Any, chunk_q: Any, ctl_q: Any, root: str, scratch_dir: str,
-                 db_path: str, table_name: str, run_id: str) -> None:
+                 db_path: str, table_name: str, run_id: str, pause: Any = None) -> None:
     os.environ.setdefault("OMP_NUM_THREADS", "1")  # N workers must not each spawn a thread per core
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
     _start_orphan_watchdog()
@@ -308,7 +425,10 @@ def _worker_main(worker_id: int, task_q: Any, chunk_q: Any, ctl_q: Any, root: st
     try:
         store = VectorStore(db_path, table_name).open_or_create()
         ctx = WorkerContext(Path(root), scratch_dir=Path(scratch_dir), is_known=store.has_doc)
+        trend = Trend(f"worker {worker_id}", WORKER_LEAK_MB)
         while True:
+            while pause is not None and pause.is_set():  # memory is low: hold the next file, not this one
+                time.sleep(1.0)
             path = _get(task_q)
             if path is None:
                 break
@@ -317,6 +437,17 @@ def _worker_main(worker_id: int, task_q: Any, chunk_q: Any, ctl_q: Any, root: st
                 _put(chunk_q, message)
                 ctl_q.put(("beat", worker_id, path))
             ctl_q.put(("end", worker_id, path))
+            if LEAK_CHECK:
+                gc.collect()  # what is left after a file is this worker's baseline; a leak shows as a rising one
+                mb = memwatch.footprint_mb(os.getpid())
+                if mb:
+                    ctl_q.put(("mem", worker_id, mb))
+                    leak = trend.add(mb)
+                    reason = (f"{mb} MB after {Path(path).name} (WORKER_RECYCLE_MB={WORKER_RECYCLE_MB})"
+                              if WORKER_RECYCLE_MB and mb > WORKER_RECYCLE_MB else leak)
+                    if reason:
+                        ctl_q.put(("recycle", worker_id, reason))
+                        break  # exit cleanly; the main process starts a fresh worker in our place
     except BaseException as exc:
         error = f"{type(exc).__name__}: {exc}"
         logger.error(f"worker {worker_id} stopped: {error}", exc_info=True)
@@ -341,6 +472,7 @@ def _embedder_main(chunk_q: Any, out_q: Any, factory: Optional[EmbedderFactory],
         return
 
     target = max(1, int(getattr(embedder, "batch_size", 1)))
+    watch = _EmbedderWatch(embedder)
     pending: List[Any] = []
     pending_texts = 0
 
@@ -351,6 +483,7 @@ def _embedder_main(chunk_q: Any, out_q: Any, factory: Optional[EmbedderFactory],
         if chunk_messages:
             try:  # one encode call for everything waiting, across files
                 vectors = embedder.encode([c.text for m in chunk_messages for c in m[3]])
+                watch.check()
             except Exception as exc:
                 logger.warning(f"batch of {pending_texts} text(s) failed to embed ({exc}); retrying per file")
         offset = 0
@@ -378,6 +511,7 @@ def _embedder_main(chunk_q: Any, out_q: Any, factory: Optional[EmbedderFactory],
             continue
         if message[0] == MSG_STOP:
             flush()
+            _put(out_q, (MSG_MEMORY, watch.report()))
             _put(out_q, (MSG_STOP,))
             return
         pending.append(message)
@@ -413,6 +547,7 @@ class Indexer:
         if self.workers < requested:
             logger.warning("workers capped at %d (MAX_WORKERS), %d requested", self.workers, requested)
         self._embedder = embedder
+        self._embedder_watch: Optional[_EmbedderWatch] = None
         self._embedder_factory = embedder_factory
         self._store = store
         self._scratch_dir = Path(scratch_dir) if scratch_dir is not None else SCRATCH_DIR
@@ -504,12 +639,17 @@ class Indexer:
                 try:
                     if self._embedder is None:
                         self._embedder = (self._embedder_factory or _default_embedder)()
+                    if getattr(self, "_embedder_watch", None) is None or self._embedder_watch.embedder is not self._embedder:
+                        self._embedder_watch = _EmbedderWatch(self._embedder)
                     vectors = self._embedder.encode([c.text for c in chunks])
+                    self._embedder_watch.check()
                 except Exception as exc:
                     logger.warning(f"{key[1]}: embedding failed: {exc}", exc_info=True)
                     run.fail(key, f"embedding failed: {type(exc).__name__}: {exc}")
                     continue
                 run.on_chunks(key, doc, chunks, vectors)
+        if getattr(self, "_embedder_watch", None) is not None:
+            run.embedder_report = self._embedder_watch.report()
 
     # ---- parallel --------------------------------------------------------------
 
@@ -527,8 +667,9 @@ class Indexer:
             task_q.put(None)  # one stop marker per worker
 
         store = run.store
+        pause = ctx.Event()  # set by the main process when memory is low; workers wait before their next file
         worker_args = (task_q, chunk_q, ctl_q, str(root), str(self._scratch_dir), str(store.path),
-                       store.table_name, self.run_id)
+                       store.table_name, self.run_id, pause)
         embedder = ctx.Process(target=_embedder_main, name="embedder", daemon=True,
                                args=(chunk_q, out_q, self._embedder_factory, self.run_id))
         workers: Dict[int, Any] = {}
@@ -556,6 +697,7 @@ class Indexer:
         start_failures = 0
         stop_sent = False
         next_sample = 0.0
+        recycling: Set[int] = set()         # workers that announced they are exiting to be replaced
 
         def drain_control() -> None:
             while True:
@@ -568,10 +710,19 @@ class Indexer:
                     current[worker_id] = detail
                 elif kind == "end":
                     current.pop(worker_id, None)
+                elif kind == "mem":
+                    run.on_worker_memory(worker_id, detail)
+                elif kind == "recycle":
+                    recycling.add(worker_id)
+                    run.on_recycle(worker_id, detail)
                 elif kind == "exit":
                     workers.pop(worker_id, None)
                     if detail:
                         logger.error(f"worker {worker_id} exited with an error: {detail}")
+                    if worker_id in recycling:  # it took no stop marker, so the replacement needs none
+                        recycling.discard(worker_id)
+                        start_worker()
+                        last_seen[next_id - 1] = time.monotonic()
 
         try:
             while True:
@@ -579,6 +730,7 @@ class Indexer:
                 if time.monotonic() >= next_sample:
                     next_sample = time.monotonic() + _MEMORY_SAMPLE_SECONDS
                     run.sample_memory(embedder.pid, workers, current)
+                    run.check_pressure(pause)
 
                 for worker_id, proc in list(workers.items()):
                     if proc.is_alive():
@@ -635,6 +787,8 @@ class Indexer:
                     run.on_done(message[1])
                 elif kind == MSG_EMBED_ERROR:
                     run.fail(message[1], message[2])
+                elif kind == MSG_MEMORY:
+                    run.embedder_report = message[1]
                 elif kind == MSG_FATAL:
                     raise RuntimeError(message[1])
                 elif kind == MSG_STOP:

@@ -218,3 +218,77 @@ def test_worker_count_is_hard_capped(tmp_path, monkeypatch):
     assert Indexer(workers=12, scratch_dir=tmp_path).workers == 4
     assert Indexer(workers=2, scratch_dir=tmp_path).workers == 2
     assert Indexer(workers=0, scratch_dir=tmp_path).workers == 0
+
+
+# ---- memory-leak checks ------------------------------------------------------------
+
+def test_workers_over_the_recycle_limit_are_replaced_and_every_file_still_indexes_once(tree, tmp_path, monkeypatch):
+    monkeypatch.setenv("LOG_DIR", str(tmp_path / "logs"))
+    monkeypatch.setenv("WORKER_RECYCLE_MB", "1")  # every worker is "too big" after each file (env reaches the children)
+    indexer, store = make_indexer(tmp_path, workers=2, embedder_factory=make_stub_embedder)
+    summary = indexer.index_files(discover_files(tree), tree)
+    check_first_run(summary, store)  # same result as a run without recycling
+    leaks = summary["memory"]["leak_checks"]
+    assert len(leaks["recycles"]) >= 4 and all("WORKER_RECYCLE_MB=1" in r["reason"] for r in leaks["recycles"])
+    assert leaks["workers_after_file"] and leaks["embedder"]["readings"] >= 1
+
+
+def test_inline_run_reports_leak_checks(tree, tmp_path):
+    indexer, _ = make_indexer(tmp_path)
+    leaks = indexer.index_files(discover_files(tree), tree)["memory"]["leak_checks"]
+    assert leaks["embedder"]["readings"] >= 1 and leaks["main"]["readings"] >= 1
+    assert leaks["recycles"] == [] and leaks["pauses"] == {"count": 0, "seconds": 0.0}
+
+
+def test_low_memory_pauses_workers_and_resumes_with_hysteresis(tmp_path, monkeypatch):
+    import threading
+
+    free = {"pct": 50}
+    monkeypatch.setattr(indexer_mod.memwatch, "system_memory", lambda: {"free_pct": free["pct"], "swap_used_mb": 0})
+    monkeypatch.setattr(indexer_mod, "MEMORY_PAUSE_FREE_PCT", 10)
+    run = _Run(VectorStore(tmp_path / "db", "documents"), "r1")
+    pause = threading.Event()
+    run.check_pressure(pause)
+    assert not pause.is_set()
+    free["pct"] = 8
+    run.check_pressure(pause)
+    assert pause.is_set() and run.pauses["count"] == 1
+    free["pct"] = 12  # above the threshold but under threshold + 5: still paused
+    run.check_pressure(pause)
+    assert pause.is_set()
+    free["pct"] = 16
+    run.check_pressure(pause)
+    assert not pause.is_set() and run.leak_report()["pauses"]["count"] == 1
+
+
+def test_embedder_watch_tells_released_cache_from_a_leak(monkeypatch, caplog):
+    import logging
+
+    class FakeEmbedder:
+        shapes_used = {(8, 256)}
+        released = 0
+
+        def _empty_cache(self):
+            FakeEmbedder.released += 1
+
+    def run(readings):
+        it = iter(readings)
+        monkeypatch.setattr(indexer_mod.memwatch, "footprint_mb", lambda pid: next(it))
+        watch = indexer_mod._EmbedderWatch(FakeEmbedder())
+        watch.trend = indexer_mod.Trend("embedder", threshold_mb=1000, warmup=2, window=2)
+        while True:
+            try:
+                watch.check()
+            except StopIteration:
+                return watch.report()
+
+    caplog.set_level(logging.INFO, logger="pipeline.indexer")
+    # memory jumps 3 GB, and after the cache release it is back near the baseline: cache, not a leak
+    cached = run([10000, 10000, 10000, 13000, 13000, 10100, 10100])
+    assert cached["cache_released"] == 1 and cached["suspects"] == 0
+    assert "not a leak" in caplog.text
+    caplog.clear()
+    # memory stays up after the release: reported as a possible leak
+    leaked = run([10000, 10000, 10000, 13000, 13000, 12900, 12900])
+    assert leaked["cache_released"] == 0 and leaked["suspects"] == 1
+    assert "did not bring it down" in caplog.text
