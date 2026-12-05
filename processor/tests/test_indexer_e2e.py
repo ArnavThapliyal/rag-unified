@@ -12,6 +12,7 @@ from pipeline.vector_store import VectorStore
 from pipeline.worker import STATUS_FAILED, ItemResult
 from stub_embedder import FlakyEmbedder, StubModel, broken_embedder_factory, make_stub_embedder
 from pipeline.embedder import Embedder
+from config.settings import EMBEDDING_DIM
 
 HTML = """<html><body>
 <h1>Annual Report</h1><p>Revenue grew twelve percent year on year.</p>
@@ -58,7 +59,7 @@ def check_first_run(summary, store):
     assert summary["by_source_type"] == {"html": 2, "csv": 1, "json": 1}
     rows = all_rows(store)
     assert summary["chunks_written"] == len(rows) and len({r["chunk_id"] for r in rows}) == len(rows)
-    assert all(len(r["embedding"]) == 1024 and r["ingest_run_id"] == summary["run_id"] for r in rows)
+    assert all(len(r["embedding"]) == EMBEDDING_DIM and r["ingest_run_id"] == summary["run_id"] for r in rows)
 
     report = [r for r in rows if r["source_filename"] == "report.html"]
     assert {r["content_kind"] for r in report} == {"prose", "table"}

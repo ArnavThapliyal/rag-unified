@@ -13,7 +13,7 @@ the processor alone turns the batch into LanceDB.
 ## Commands
 
 ```bash
-(cd processor && uv sync)                    # first run downloads bge-m3 and the docling models (~3 GB)
+(cd processor && uv sync)                    # first run downloads Qwen3-Embedding-8B (~16 GB) and the docling models
 ./rag step processor.health                  # environment + RAM headroom
 MAX_WORKERS=10 NUM_WORKERS=10 ./rag step processor.ingest --batch /path/to/20261124-182029
 ./rag step processor.quant-sync              # universe snapshot -> quant DB
@@ -67,7 +67,8 @@ here (was 45.8 min before the changes, with the IPO documents and without window
 ## Things you will see in the logs
 
 - `reading_order_rb ... something went wrong`: docling falls back to its default reading order; the file is fine.
-- `RapidOCR returned empty result`: a page OCR could not read (blank or a picture); counted in `pages_unindexed`.
+- `RapidOCR returned empty result`: only with `OCR_ENGINE=rapidocr` (tesseract is the default since 2026-12-05); a page
+  OCR could not read (blank or a picture); counted in `pages_unindexed`.
 - `pages_unindexed` in the ledger: PDFs whose low-text pages stayed without text (over the OCR budget, or OCR
   found nothing).
 
