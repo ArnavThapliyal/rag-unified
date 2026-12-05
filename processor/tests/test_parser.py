@@ -92,3 +92,34 @@ def test_low_text_threshold_uses_the_instance_budget():
     blocks = [Block("paragraph", "x" * 40, 1), Block("paragraph", "y" * 5, 2)]
     assert Parser({"min_chars_per_page_before_ocr": 25})._low_text_pages(blocks, 2) == [2]
     assert Parser({"min_chars_per_page_before_ocr": 100})._low_text_pages(blocks, 2) == [1, 2]
+
+
+def test_ocr_engine_defaults_to_tesseract_when_installed(monkeypatch):
+    import pipeline.parser as parser_mod
+
+    monkeypatch.setattr(parser_mod.shutil, "which", lambda name: "/usr/bin/tesseract")
+    assert parser_mod.ocr_engine("tesseract") == "tesseract"
+    assert parser_mod.ocr_engine("rapidocr") == "rapidocr"
+
+
+def test_ocr_engine_falls_back_to_rapidocr_without_tesseract(monkeypatch):
+    import pipeline.parser as parser_mod
+
+    monkeypatch.setattr(parser_mod.shutil, "which", lambda name: None)
+    assert parser_mod.ocr_engine("tesseract") == "rapidocr"
+
+
+def test_ocr_converter_options_follow_the_engine(monkeypatch):
+    import pipeline.parser as parser_mod
+    from docling.datamodel.base_models import InputFormat
+    from docling.datamodel.pipeline_options import RapidOcrOptions, TesseractCliOcrOptions
+
+    monkeypatch.setattr(parser_mod.shutil, "which", lambda name: "/usr/bin/tesseract")
+
+    def ocr_options(budget):
+        conv = Parser(budget)._converter(use_ocr=True)
+        return conv.format_to_options[InputFormat.PDF].pipeline_options.ocr_options
+
+    opts = ocr_options({"ocr_engine": "tesseract", "ocr_langs": "eng+hin"})
+    assert isinstance(opts, TesseractCliOcrOptions) and opts.lang == ["eng", "hin"] and opts.force_full_page_ocr
+    assert isinstance(ocr_options({"ocr_engine": "rapidocr"}), RapidOcrOptions)

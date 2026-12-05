@@ -69,11 +69,14 @@ def _hf_offline_if_cached() -> bool:
     no network round-trips per worker start, and nothing silently updates a model mid-corpus. A fresh install
     (models missing) stays online so the first ingest can download them. HF_OFFLINE_INGEST=0 turns this off."""
     from config.settings import EMBEDDING_MODEL, _env_bool
+    from pipeline.model_locator import resolve
 
     if not _env_bool("HF_OFFLINE_INGEST", True) or os.environ.get("HF_HUB_OFFLINE"):
         return False
     hub = Path(os.environ.get("HF_HUB_CACHE") or Path(os.environ.get("HF_HOME") or Path.home() / ".cache" / "huggingface") / "hub")
-    needed = [EMBEDDING_MODEL, "docling-project/docling-models", "docling-project/docling-layout-heron"]
+    needed = ["docling-project/docling-models", "docling-project/docling-layout-heron"]
+    if not resolve().ok:  # a usable local copy (EMBEDDING_MODEL_PATH or the cache) needs no hub at all
+        needed.append(EMBEDDING_MODEL)
     if all(any((hub / f"models--{m.replace('/', '--')}" / "snapshots").glob("*")) for m in needed):
         os.environ["HF_HUB_OFFLINE"] = "1"  # inherited by the spawned workers and the embedder
         return True

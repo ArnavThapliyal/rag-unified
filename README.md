@@ -6,14 +6,14 @@ step and one loop that runs everything continuously.
 
 ```
 collector/   web research + fetching + parsing → master CSVs, universe DB, outbox batches   (was rag-collector)
-processor/   outbox batches → docling parse → chunk → bge-m3 → LanceDB; quant stage          (was rag-processor)
+processor/   outbox batches → docling parse → chunk → Qwen3-Embedding-8B → LanceDB; quant stage          (was rag-processor)
 unified/     step registry, `./rag` CLI, background step runs, the continuous scheduler
 agent/       the one agent: tool guard, shell-free runner, OS sandbox, session runner
 prompts/ .cline/ skills/ soul.md   what the agent reads
 ```
 
 The two halves keep their own Python environments (the collector is light; the processor needs
-docling/torch/bge-m3) and talk only through files: the collector writes immutable batches to
+docling/torch/Qwen3-Embedding-8B) and talk only through files: the collector writes immutable batches to
 `collector/data/export/`, the processor reads them. See [ARCHITECTURE.md](ARCHITECTURE.md); what was checked
 and what is still open: [AUDIT.md](AUDIT.md).
 
@@ -22,14 +22,39 @@ and what is still open: [AUDIT.md](AUDIT.md).
 ```bash
 (cd collector && ./install.sh)                 # collector venv, SearXNG, Cline (see collector/README.md)
 (cd processor && uv sync)                      # processor venv (see processor/README.md)
-./rag doctor                                   # checks both environments and the services
+./rag model status                             # the embedding model: downloaded separately, see below
+./rag doctor                                   # checks both environments, the model and the services
 ```
+
+### Embedding model (download separately)
+
+The processor embeds with [Qwen/Qwen3-Embedding-8B](https://huggingface.co/Qwen/Qwen3-Embedding-8B)
+(4096-dim vectors). It is not in this repository: it is about **16 GB on disk** and uses **15–20 GB of RAM**
+while ingesting. Get it once, whichever way suits you:
+
+```bash
+./rag model download                  # into the Hugging Face cache (resumable: run it again if it stops)
+./rag model download --to ~/models/qwen3-embedding-8b   # or into a folder you choose (saved for you)
+./rag model locate                    # already have it somewhere? lists every copy found on this machine
+./rag model use /path/to/Qwen3-Embedding-8B             # point the pipeline at a folder you already have
+./rag model status                    # where the pipeline will load it from, or exactly what is missing
+```
+
+`./rag model use` checks the folder (config, tokenizer, every weight file, that it really is the 8B model) and
+saves the path as `EMBEDDING_MODEL_PATH` in `processor/.env` (not committed). You can also write that line
+yourself. Without a path, the pipeline uses the copy in the Hugging Face cache (`HF_HOME` / `HF_HUB_CACHE`), and
+a first ingest with neither downloads it there.
+
+**Coming from the earlier bge-m3 pipeline:** get the model as above, then run one ingest. Vectors now go to
+`processor/data/lancedb_v3`; the old `processor/data/lancedb` table (1024-dim) is no longer read and can be
+deleted once the new one is built.
 
 Services the agent needs: LM Studio on `localhost:1234` with a model loaded, SearXNG on `localhost:8082`.
 
 Tested hardware: runs end to end on Apple Silicon, an **M4 Pro with 48 GB** and an **M5 Max with 128 GB**
 unified memory. On 48 GB, keep the processor at its default `MAX_WORKERS=4` and unload the agent's LLM in
-LM Studio before a large ingest (the embedder alone uses about 13–17 GB, each docling worker 1–12 GB on big PDFs).
+LM Studio before a large ingest (the Qwen3-Embedding-8B embedder alone uses about 15–20 GB, each docling worker 1–12 GB on big PDFs; on
+48 GB, `NUM_WORKERS=3` for a big ingest leaves room).
 
 ## Run
 

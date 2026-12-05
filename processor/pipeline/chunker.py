@@ -26,6 +26,7 @@ import logging
 import re
 from dataclasses import dataclass
 from functools import lru_cache
+from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
 
 from config.settings import CHUNK_OVERLAP_TOKENS, CHUNK_SIZE_TOKENS, EMBEDDING_MODEL
@@ -58,7 +59,11 @@ def token_counter() -> SizeFn:
     try:
         from tokenizers import Tokenizer
 
-        tokenizer = Tokenizer.from_pretrained(EMBEDDING_MODEL)
+        from pipeline.model_locator import model_source
+
+        source = model_source()
+        tokenizer = (Tokenizer.from_file(str(Path(source) / "tokenizer.json")) if Path(source).is_dir()
+                     else Tokenizer.from_pretrained(EMBEDDING_MODEL))
     except Exception as exc:
         logger.warning(f"tokenizer for {EMBEDDING_MODEL} unavailable ({exc}); sizing chunks by character estimate")
         return estimate_tokens

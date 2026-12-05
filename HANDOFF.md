@@ -13,7 +13,7 @@ the processor alone turns the batch into LanceDB.
 ## Commands
 
 ```bash
-(cd processor && uv sync)                    # first run downloads bge-m3 and the docling models (~3 GB)
+(cd processor && uv sync)                    # first run downloads Qwen3-Embedding-8B (~16 GB) and the docling models
 ./rag step processor.health                  # environment + RAM headroom
 MAX_WORKERS=10 NUM_WORKERS=10 ./rag step processor.ingest --batch /path/to/20261124-182029
 ./rag step processor.quant-sync              # universe snapshot -> quant DB
@@ -26,7 +26,7 @@ already stored are skipped by content hash. Any other folder of files: `./rag st
 ## Settings for an M5 Max (128 GB)
 
 - `MAX_WORKERS=10 NUM_WORKERS=10`. Measured here: a parse worker peaks at 4–6 GB (big PDFs are converted in
-  40-page windows), the bge-m3 embedder at ~15.5 GB (GPU memory included). Ten workers ≈ 75 GB.
+  40-page windows), the Qwen3-Embedding-8B embedder at ~15–20 GB (GPU memory included). Ten workers ≈ 75 GB.
 - More than ~10 does not help: the embedder runs at ~95 % GPU and is the bottleneck once workers keep it fed.
   After one ingest, `processor.health` → `memory.headroom` says how many workers fit from the measured peaks.
 - Keep the defaults otherwise (`PDF_WINDOW_PAGES=40`, `MAX_PAGES_FOR_OCR=150`, offer documents skipped).
@@ -67,7 +67,8 @@ here (was 45.8 min before the changes, with the IPO documents and without window
 ## Things you will see in the logs
 
 - `reading_order_rb ... something went wrong`: docling falls back to its default reading order; the file is fine.
-- `RapidOCR returned empty result`: a page OCR could not read (blank or a picture); counted in `pages_unindexed`.
+- `RapidOCR returned empty result`: only with `OCR_ENGINE=rapidocr` (tesseract is the default since 2026-12-05); a page
+  OCR could not read (blank or a picture); counted in `pages_unindexed`.
 - `pages_unindexed` in the ledger: PDFs whose low-text pages stayed without text (over the OCR budget, or OCR
   found nothing).
 
