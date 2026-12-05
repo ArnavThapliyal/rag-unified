@@ -8,7 +8,7 @@ Process layout (start method 'spawn'):
     main process          discovers nothing itself; owns the LanceDB writes and the
                           per-file accounting. Never imports torch.
     N parse/chunk workers CPU only: route, metadata, parse, clean, chunk (worker.py).
-    1 embedding process   the only process that loads bge-m3 and touches cuda/mps.
+    1 embedding process   the only process that loads the embedding model and touches cuda/mps.
 
     workers --(bounded chunk queue)--> embedder --(bounded result queue)--> main
 
@@ -406,7 +406,7 @@ class Indexer:
         """
         `embedder` (an instance) is used for inline runs; `embedder_factory` (a picklable
         callable) builds the embedder inside the embedding process for parallel runs.
-        Both default to the real bge-m3 Embedder.
+        Both default to the real Embedder (Qwen3-Embedding-8B).
         """
         requested = NUM_WORKERS if workers is None else max(0, workers)
         self.workers = min(requested, MAX_WORKERS)  # the hard cap holds for --workers too

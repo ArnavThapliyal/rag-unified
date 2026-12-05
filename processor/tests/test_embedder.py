@@ -14,7 +14,7 @@ def test_rows_come_back_in_input_order_despite_length_sorting():
     texts = ["short", "a much longer piece of text " * 5, "mid length text", "x"]
     model = StubModel()
     out = Embedder(model=model, batch_size=2).encode(texts)
-    assert out.shape == (4, 1024) and out.dtype == np.float32
+    assert out.shape == (4, emb.EMBEDDING_DIM) and out.dtype == np.float32
     for row, text in zip(out, texts):
         assert np.allclose(row, text_vector(text), atol=1e-6)
     assert model.batch_sizes == [2, 2]  # batched, not one call per text
@@ -52,7 +52,7 @@ def test_bad_model_output_is_rejected():
 
     class NaNs:
         def encode(self, batch, **kw):
-            return np.full((len(batch), 1024), np.nan, dtype=np.float32)
+            return np.full((len(batch), emb.EMBEDDING_DIM), np.nan, dtype=np.float32)
 
     with pytest.raises(ValueError, match="shape"):
         Embedder(model=WrongDim()).encode(["a"])
@@ -69,7 +69,7 @@ def test_fixed_shape_mode_uses_few_shapes_and_returns_the_same_vectors():
     for call in range(40):                               # many calls with very different sizes and lengths
         texts = [" ".join(["w"] * random.randint(1, 900)) + f" call{call} row{i}" for i in range(random.randint(1, 70))]
         out = e.encode(texts)
-        assert out.shape == (len(texts), 1024)
+        assert out.shape == (len(texts), emb.EMBEDDING_DIM)
         assert np.allclose(out[0], text_vector(texts[0]), atol=1e-5)
         assert np.allclose(out[-1], text_vector(texts[-1]), atol=1e-5)
         assert np.allclose(np.linalg.norm(out, axis=1), 1.0, atol=1e-5)
@@ -97,7 +97,7 @@ def test_persistent_out_of_memory_falls_back_to_cpu_when_the_model_can_move():
 
 
 def test_empty_input():
-    assert Embedder(model=StubModel()).encode([]).shape == (0, 1024)
+    assert Embedder(model=StubModel()).encode([]).shape == (0, emb.EMBEDDING_DIM)
 
 
 @pytest.mark.parametrize("cuda, mps, expected", [(True, True, "cuda"), (False, True, "mps"), (False, False, "cpu")])
@@ -119,11 +119,24 @@ def test_importing_the_module_does_not_import_torch_or_the_model():
     assert result.stdout.split() == ["False", "False"], result.stderr
 
 
-@pytest.mark.skipif(not os.environ.get("RUN_SLOW"), reason="loads the real bge-m3 model; set RUN_SLOW=1")
+@pytest.mark.skipif(not os.environ.get("RUN_SLOW"), reason="loads the real embedding model; set RUN_SLOW=1")
 def test_real_model_dimension_and_norm():
+    import gc
+
     e = Embedder()
-    out = e.encode(["Revenue grew 12% year on year.", "राजस्व में वृद्धि हुई।"])
-    assert out.shape == (2, emb.EMBEDDING_DIM) and np.allclose(np.linalg.norm(out, axis=1), 1.0, atol=1e-3)
+    try:
+        out = e.encode(["Revenue grew 12% year on year.", "राजस्व में वृद्धि हुई।"])
+        assert out.shape == (2, emb.EMBEDDING_DIM) and np.allclose(np.linalg.norm(out, axis=1), 1.0, atol=1e-3)
+    finally:
+        e._model = None  # release the model before the next test loads its own copy
+        del e
+        gc.collect()
+        try:
+            import torch
+
+            torch.mps.empty_cache()
+        except Exception:
+            pass
 
 
 def test_fixed_shape_out_of_memory_retries_smaller_shapes():
@@ -148,3 +161,47 @@ def test_fixed_shape_out_of_memory_retries_smaller_shapes():
         assert np.allclose(out[3], text_vector("t3"), atol=1e-5)
         ok_rows = {s[0] for s in model.forward_shapes if s[0] != "oom"}
         assert max(ok_rows) == expect and e.batch_size == expect, (limit, model.forward_shapes)
+
+
+class _LeftPadTokenizer:
+    padding_side = "left"
+    pad_token_id = 0
+
+
+def test_fixed_shape_padding_follows_a_left_padding_tokenizer():
+    """Last-token pooling models (Qwen3-Embedding) pad on the left: the bucket padding must go there too, so the
+    final position stays a real token."""
+    from stub_embedder import TensorStubModel
+
+    seen = []
+
+    class LeftModel(TensorStubModel):
+        tokenizer = _LeftPadTokenizer()
+
+        def forward(self, features):
+            seen.append(features["attention_mask"].clone())
+            return super().forward(features)
+
+    e = Embedder(model=LeftModel(), fixed_shapes=True)
+    e.encode(["one two three", "four"])
+    mask = seen[0]
+    assert mask.shape[1] > 3  # padded up to a token bucket
+    assert bool((mask[:, -1] == 1).all()) or bool((mask[:, -3:] == 1).any())  # real tokens remain at the end
+    assert int(mask[:, 0].sum()) == 0  # the added padding is at the start
+
+
+def test_encode_query_uses_the_models_query_prompt(monkeypatch):
+    from stub_embedder import StubModel
+
+    model = StubModel()
+    model.prompts = {"query": "Instruct: find filings\nQuery: "}
+    e = Embedder(model=model)
+    seen = []
+    monkeypatch.setattr(e, "encode", lambda texts: seen.extend(texts) or np.zeros((len(texts), emb.EMBEDDING_DIM)))
+    monkeypatch.setattr(emb, "EMBED_QUERY_PROMPT", "query")
+    e.encode_query(["delisting price"])
+    assert seen == ["Instruct: find filings\nQuery: delisting price"]
+    monkeypatch.setattr(emb, "EMBED_QUERY_PROMPT", "")
+    seen.clear()
+    e.encode_query(["delisting price"])
+    assert seen == ["delisting price"]

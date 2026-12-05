@@ -87,7 +87,10 @@ files are byte-identical; `scripts/check.sh` and a processor test both check thi
    parser threads for big files, and a separate OCR backfill step. Windowed parsing bounds worker memory and
    page-range OCR made a 150-page budget affordable, so they were not needed for this corpus. `scope.target`
    listed / both only widens what reaches the corpus; there are no listed-company query templates yet.
-3. **OCR: TEMPORARY PASS (2026-11-25), to revisit.** Accepted on "it works" evidence only, for time: the
+3. **OCR: switched to tesseract (2026-12-05).** Per-page benchmark (`processor/tests/test_page_speed.py`): RapidOCR
+   7.9 s per page with 18% of words read correctly; tesseract about 1 s and 100%. `OCR_ENGINE=rapidocr` restores
+   the old engine. Hindi/Marathi: `brew install tesseract-lang` and `OCR_LANGS=eng+hin+mar`. The earlier note:
+   **OCR: TEMPORARY PASS (2026-11-25), to revisit.** Accepted on "it works" evidence only, for time: the
    model-backed OCR test (`RUN_SLOW=1 tests/test_parser_pdf.py`) passes and the 140-page scan was fully OCRed
    (125 pages, 31 → 248 chunks). Not checked: OCR text quality (no ground truth compared), Hindi/Marathi
    (RapidOCR has English + Chinese models only; those newspaper copies are denylisted instead), speed (~5.5 s

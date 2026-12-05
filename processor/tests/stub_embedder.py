@@ -1,12 +1,13 @@
-"""Deterministic stand-ins for the bge-m3 model, so tests never download or load it."""
+"""Deterministic stand-ins for the embedding model, so tests never download or load it."""
 
 import hashlib
 
 import numpy as np
 
+from config.settings import EMBEDDING_DIM
 from pipeline.embedder import Embedder
 
-DIM = 1024
+DIM = EMBEDDING_DIM
 
 
 def text_vector(text: str) -> np.ndarray:

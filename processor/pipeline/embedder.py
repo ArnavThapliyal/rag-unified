@@ -1,8 +1,9 @@
 """
-Embedder: texts -> L2-normalised bge-m3 vectors.
+Embedder: texts -> L2-normalised EMBEDDING_MODEL vectors (Qwen3-Embedding-8B by default).
 
     embedder = Embedder()              # loads the model; do this in ONE process only
-    matrix = embedder.encode(texts)    # float32, shape (len(texts), EMBEDDING_DIM)
+    matrix = embedder.encode(texts)    # documents: float32, shape (len(texts), EMBEDDING_DIM)
+    q = embedder.encode_query([query]) # queries: same, with the model's query prompt (EMBED_QUERY_PROMPT)
 
 Importing this module loads nothing: torch and the model are imported inside
 Embedder.__init__, so parse/chunk workers and the main process can import it
@@ -15,13 +16,12 @@ product. There is no deduplication here: every chunk it is given is embedded.
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any, List, Optional, Sequence
 
 import numpy as np
 
 from config.settings import (
-    EMBED_BATCH_SIZE, EMBED_DEVICE, EMBED_FP16, EMBED_MAX_SEQ_LENGTH, EMBEDDING_DIM, EMBEDDING_MODEL,
+    EMBED_BATCH_SIZE, EMBED_DEVICE, EMBED_FP16, EMBED_MAX_SEQ_LENGTH, EMBED_QUERY_PROMPT, EMBEDDING_DIM, EMBEDDING_MODEL,
     MPS_EMPTY_CACHE_EVERY, MPS_MAX_BATCH_SIZE,
 )
 
@@ -82,18 +82,22 @@ class Embedder:
             self._fixed_shapes = bool(fixed_shapes)
             return
 
-        # bge-m3 ships pickled weights only. Without this, transformers starts a background
-        # thread that downloads a multi-GB safetensors conversion and keeps the process
-        # from exiting until it is done.
-        os.environ.setdefault("DISABLE_SAFETENSORS_CONVERSION", "1")
+        import torch
         from sentence_transformers import SentenceTransformer
 
+        from pipeline.model_locator import model_source
+
         self.device = device or resolve_device()
-        logger.info(f"loading {EMBEDDING_MODEL} on {self.device}")
-        self._model = SentenceTransformer(EMBEDDING_MODEL, device=self.device)
+        half = EMBED_FP16 and self.device in ("cuda", "mps")
+        source = model_source()  # a local folder (EMBEDDING_MODEL_PATH or the HF cache), else the repo id
+        logger.info(f"loading {EMBEDDING_MODEL} from {source} on {self.device}{' in fp16' if half else ''}")
+        # Left padding: last-token pooling (Qwen3-Embedding) reads the final position, which must be a real token.
+        self._model = SentenceTransformer(
+            source, device=self.device,
+            model_kwargs={"torch_dtype": torch.float16} if half else {},
+            processor_kwargs={"padding_side": "left"},
+        )
         self._model.max_seq_length = EMBED_MAX_SEQ_LENGTH
-        if EMBED_FP16 and self.device == "cuda":
-            self._model.half()
         dimension = getattr(self._model, "get_embedding_dimension", None) or self._model.get_sentence_embedding_dimension
         reported = dimension()
         if reported != EMBEDDING_DIM:
@@ -101,6 +105,17 @@ class Embedder:
         self._fixed_shapes = (self.device == "mps") if fixed_shapes is None else fixed_shapes
         if self.device == "mps":
             self.batch_size = min(self.batch_size, max(1, MPS_MAX_BATCH_SIZE))
+
+    def encode_query(self, texts: Sequence[str]) -> np.ndarray:
+        """Embed search queries: like encode(), with the model's query prompt prepended (EMBED_QUERY_PROMPT)."""
+        prompt = self._query_prompt()
+        return self.encode([prompt + t for t in texts] if prompt else texts)
+
+    def _query_prompt(self) -> str:
+        if not EMBED_QUERY_PROMPT:
+            return ""
+        prompts = getattr(self._model, "prompts", None) or {}
+        return prompts.get(EMBED_QUERY_PROMPT, "")
 
     def encode(self, texts: Sequence[str]) -> np.ndarray:
         """Embed texts in length-sorted batches; rows come back in the input order."""
@@ -171,9 +186,12 @@ class Embedder:
         tokens = features["input_ids"].shape[1]
         target = _token_bucket(tokens, int(getattr(model, "max_seq_length", tokens) or tokens))
         if target > tokens:
-            pad_id = getattr(getattr(model, "tokenizer", None), "pad_token_id", None) or 0
-            features["input_ids"] = torch.nn.functional.pad(features["input_ids"], (0, target - tokens), value=pad_id)
-            features["attention_mask"] = torch.nn.functional.pad(features["attention_mask"], (0, target - tokens), value=0)
+            tokenizer = getattr(model, "tokenizer", None)
+            pad_id = getattr(tokenizer, "pad_token_id", None) or 0
+            # Pad on the tokenizer's side: a left-padding model (last-token pooling) must keep its real tokens last.
+            extra = (target - tokens, 0) if getattr(tokenizer, "padding_side", "right") == "left" else (0, target - tokens)
+            features["input_ids"] = torch.nn.functional.pad(features["input_ids"], extra, value=pad_id)
+            features["attention_mask"] = torch.nn.functional.pad(features["attention_mask"], extra, value=0)
         self.shapes_used.add((rows, target))
         features = {k: (v.to(self.device) if isinstance(v, torch.Tensor) else v) for k, v in features.items()}
         with torch.no_grad():

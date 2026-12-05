@@ -4,17 +4,18 @@ import lancedb
 import pyarrow as pa
 import pytest
 
+from config.settings import EMBEDDING_DIM
 from pipeline.schema import (
     VECTOR_INDEX_KWARGS, Chunk, ChunkRecord, SourceDocument, TableData,
     build_record, compute_doc_id, make_chunk_id, normalize_allowed_roles,
 )
 
 KW = dict(ingested_at="2026-11-10T00:00:00+00:00", ingest_run_id="r1",
-          embedding_model="BAAI/bge-m3", pipeline_version="0.1.0")
+          embedding_model="Qwen/Qwen3-Embedding-8B", pipeline_version="0.1.0")
 
 
 def unit_vec(*head):
-    v = list(head) + [0.0] * (1024 - len(head))
+    v = list(head) + [0.0] * (EMBEDDING_DIM - len(head))
     n = math.sqrt(sum(x * x for x in v))
     return [x / n for x in v]
 
@@ -40,9 +41,9 @@ def test_doc_id_is_content_addressed(tmp_path):
     assert compute_doc_id(tmp_path / "a.bin") != compute_doc_id(tmp_path / "c.bin")
 
 
-def test_vector_column_is_fixed_size_1024_and_metric_is_cosine():
+def test_vector_column_is_fixed_size_and_metric_is_cosine():
     t = ChunkRecord.to_arrow_schema().field("embedding").type
-    assert pa.types.is_fixed_size_list(t) and t.list_size == 1024
+    assert pa.types.is_fixed_size_list(t) and t.list_size == EMBEDDING_DIM
     assert VECTOR_INDEX_KWARGS["metric"] == "cosine"
 
 

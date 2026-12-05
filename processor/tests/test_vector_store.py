@@ -7,9 +7,10 @@ import pipeline.vector_store as vs
 from pipeline.schema import Chunk, SourceDocument, build_record
 from pipeline.vector_store import SchemaMismatchError, VectorStore
 from stub_embedder import text_vector
+from config.settings import EMBEDDING_DIM
 
 KW = dict(ingested_at="2026-11-16T00:00:00+00:00", ingest_run_id="r1",
-          embedding_model="BAAI/bge-m3", pipeline_version="0.1.0")
+          embedding_model="Qwen/Qwen3-Embedding-8B", pipeline_version="0.1.0")
 
 
 def doc_id(n):
@@ -38,7 +39,7 @@ def test_create_add_reopen_and_nulls_for_missing_metadata(tmp_path, store):
     assert got[0]["symbol"] is None and got[0]["allowed_roles"] is None and got[0]["close"] is None
     tcs = again.get_by_doc_id(doc_id(2))[0]
     assert (tcs["symbol"], tcs["allowed_roles"], tcs["close"]) == ("TCS", ["analyst"], 101.5)
-    assert len(tcs["embedding"]) == 1024
+    assert len(tcs["embedding"]) == EMBEDDING_DIM
 
 
 def test_existing_doc_ids_has_doc_and_delete(store):
