@@ -115,8 +115,15 @@ join company status from the universe DB (`nse_entities.listing_status`). Each b
 ## Check
 
 ```bash
+./rag test                           # every test suite, each in its own environment (as CI runs them)
 scripts/check.sh --offline           # both test suites, the data audit, guard + prompt tests, a smoke run
 ```
+
+`uv run pytest` at the repository root runs only the root tests (`tests/`, see `pytest.ini`): the collector and
+the processor have their own environments, so run their suites with `./rag test` or from their folders.
+Model-backed tests (docling OCR, the real embedding model, the per-page benchmark) need `RUN_SLOW=1`.
+
+Design plans that were approved and implemented are kept in [docs/plans/](docs/plans/README.md).
 
 ## License
 

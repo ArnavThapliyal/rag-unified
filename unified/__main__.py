@@ -8,6 +8,7 @@
     ./rag loop [options]              continuous pipeline (./rag loop --help)
     ./rag agent [prompt file]         agent sessions on their own (agent/run_agent.sh)
     ./rag doctor                      environments, services and the sandbox
+    ./rag test [-k EXPR]              every test suite, each in its own environment (as CI runs them)
     ./rag model [status|locate|use <folder>|download [--to <folder>]]
                                       the embedding model (not in the repo): where it is, find it, point at it, get it
     ./rag <tool> [args]               the collector's agent tools (job, web_search, add_queries, …), as the agent
@@ -19,6 +20,7 @@ import json
 import os
 import subprocess
 import sys
+from pathlib import Path
 from concurrent.futures import ThreadPoolExecutor
 
 from unified import bg, registry
@@ -125,6 +127,25 @@ def cmd_model(argv: list[str]) -> int:
                           env=registry.env_for()).returncode
 
 
+def cmd_test(argv: list[str]) -> int:
+    """processor (its uv env), collector (collector/.venv) and the root tests (collector/.venv), like CI."""
+    suites = [("processor", ROOT / "processor", [str(registry.python_for("processor")), "-m", "pytest", "-q"]),
+              ("collector", ROOT / "collector", [str(registry.python_for("collector")), "-m", "pytest", "-q", "tests"]),
+              ("root", ROOT, [str(registry.python_for("collector")), "-m", "pytest", "-q", "tests"])]
+    failed = []
+    for name, cwd, cmd in suites:
+        if not Path(cmd[0]).exists():
+            print(f"== {name}: environment missing ({cmd[0]}); see ./rag doctor", file=sys.stderr)
+            failed.append(name)
+            continue
+        print(f"== {name} tests", file=sys.stderr, flush=True)
+        env = {**registry.env_for(), "PYTHONPATH": str(ROOT)} if name == "root" else registry.env_for()
+        if subprocess.run([*cmd, *argv], cwd=cwd, env=env).returncode != 0:
+            failed.append(name)
+    print(f"== {'all suites passed' if not failed else 'FAILED: ' + ', '.join(failed)}", file=sys.stderr)
+    return 1 if failed else 0
+
+
 def cmd_doctor() -> int:
     checks = {}
     for repo in ("collector", "processor"):
@@ -186,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_doctor()
     if cmd == "model":
         return cmd_model(rest)
+    if cmd == "test":
+        return cmd_test(rest)
     if cmd in TOOLS:
         return cmd_tool(cmd, rest)
     print(f"unknown command {cmd!r}\n\n{__doc__.strip()}", file=sys.stderr)
