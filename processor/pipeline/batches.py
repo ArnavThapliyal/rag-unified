@@ -12,6 +12,8 @@ The processor only reads batches that have READY, verifies the manifest hash and
 ingesting (a batch that fails verification is not ingested), never writes into the outbox, and records every
 attempt in its own ledger (BATCH_LEDGER, JSON lines). A batch whose files all indexed is done; one with failed
 files is retried (already indexed documents are skipped by doc_id) up to BATCH_MAX_ATTEMPTS times, then given up.
+Ledger entries name the vector table they were ingested into (LANCEDB_PATH + SCHEMA_VERSION): a batch is done
+only for that table, so a new table (a new embedding model) ingests every batch again, with no manual step.
 The universe snapshot is copied with sqlite3's backup API to UNIVERSE_DB, newest batch wins.
 """
 
@@ -26,7 +28,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
-from config.settings import BATCH_LEDGER, BATCH_MAX_ATTEMPTS, UNIVERSE_DB
+from config.settings import BATCH_LEDGER, BATCH_MAX_ATTEMPTS, LANCEDB_PATH, SCHEMA_VERSION, UNIVERSE_DB
 
 logger = logging.getLogger(__name__)
 
@@ -75,10 +77,19 @@ def append_ledger(entry: Dict[str, Any], ledger: Optional[Path] = None) -> None:
         os.fsync(f.fileno())
 
 
+def table_key() -> str:
+    """The vector table batches are ingested into: its path and schema version."""
+    return f"{Path(LANCEDB_PATH).expanduser().resolve()}#schema{SCHEMA_VERSION}"
+
+
 def batch_states(ledger: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
-    """batch_id -> {"status": last status, "attempts": n, "last": last entry}."""
+    """batch_id -> {"status": last status, "attempts": n, "last": last entry}, for the current vector table only.
+    Entries for another table (or from before entries named one) do not count: those batches are pending here."""
     states: Dict[str, Dict[str, Any]] = {}
+    current = table_key()
     for e in read_ledger(ledger):
+        if e.get("table") != current:
+            continue
         s = states.setdefault(e["batch_id"], {"attempts": 0})
         s["attempts"] += 1
         s["status"] = e.get("status")
@@ -197,7 +208,8 @@ def ingest_batch(batch_dir: Path, run_pipeline: Callable[[Path], Dict[str, Any]]
     """Verify, ingest and record one batch. run_pipeline(root) runs the normal PipelineRunner on root.
     Returns a ledger entry (also appended to the ledger)."""
     batch_dir = Path(batch_dir)
-    entry: Dict[str, Any] = {"batch_id": batch_dir.name, "batch_dir": str(batch_dir), "started_at": _now()}
+    entry: Dict[str, Any] = {"batch_id": batch_dir.name, "batch_dir": str(batch_dir), "table": table_key(),
+                             "started_at": _now()}
     try:
         manifest = verify_batch(batch_dir)
     except BatchError as exc:
