@@ -31,44 +31,11 @@ CSV_FIELDS = ["run_at", "type", "page", "cold", "route", "metadata", "docling_pa
               "chunks", "tokens", "chars", "word_recall", "marker_found", "ocr_pages", "rss_mb", "device"]
 STAGES = ["route", "metadata", "docling_pass", "low_text_check", "ocr_pass", "parse_other", "parse_total",
           "clean", "chunk", "embed", "store", "total"]
-SCAN_DPI = 200
 
 
-# ---- page builders ---------------------------------------------------------------
+# ---- page builders: tools/bench_docs.py (shared with tools/machine_check.py) ----------
 
-def _text_pdf(spec, path: Path) -> Path:
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
-
-    styles = getSampleStyleSheet()
-    story = [Paragraph(spec.title, styles["Heading1"])]
-    for i, (head, paras) in enumerate(spec.sections):
-        story.append(Paragraph(head, styles["Heading2"]))
-        story += [Paragraph(p, styles["BodyText"]) for p in paras]
-        if i == 0:
-            grid = Table(spec.table)
-            grid.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.8, colors.black),
-                                      ("BACKGROUND", (0, 0), (-1, 0), colors.lightgrey)]))
-            story += [Spacer(1, 8), grid, Spacer(1, 8)]
-    SimpleDocTemplate(str(path), pagesize=A4).build(story)
-    return path
-
-
-def _scanned_pdf(text_pdf: Path, path: Path) -> Path:
-    """Render the text PDF to a grayscale image and save it as an image-only PDF (no text layer)."""
-    import pypdfium2 as pdfium
-
-    doc = pdfium.PdfDocument(str(text_pdf))
-    try:
-        page = doc[0]
-        img = page.render(scale=SCAN_DPI / 72).to_pil().convert("L")
-        page.close()
-    finally:
-        doc.close()
-    img.save(path, "PDF", resolution=SCAN_DPI)
-    return path
+from tools.bench_docs import SCAN_DPI, scanned_pdf as _scanned_pdf, text_pdf as _text_pdf  # noqa: E402,F401
 
 
 @pytest.fixture(scope="module")
