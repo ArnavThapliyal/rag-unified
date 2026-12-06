@@ -36,6 +36,11 @@ All configuration is in `config/settings.py`. Each setting below can be overridd
 | `MPS_EMPTY_CACHE_EVERY` | `50` | Encode calls between MPS cache releases |
 | `MPS_MAX_BATCH_SIZE` | `8` | Upper limit on the batch size when the device is MPS; larger batches hold much more device memory |
 | `EMBED_FIXED_SHAPES` | `auto` | Pad embedding batches to fixed shapes: `auto` = on for MPS (needed, see `tools/mps_shape_probe.py`), off elsewhere; `on` / `off` force it |
+| `EMBED_BACKEND` | `torch` | `torch` (sentence-transformers on cuda / mps / cpu) or `mlx` (Apple silicon only, `pipeline/mlx_embed.py`). In fp16 both give the same vectors; on an M4 Pro mlx took 0.60 s per chunk against 0.90 s and about 16 GB against 18.5–26 GB (2026-12-06) |
+| `EMBED_QUANT` | `none` | mlx only: `8bit` or `4bit` quantises the weights in memory (no extra download). 8-bit vectors match fp16 (cosine 0.9998, 99% of top-10 neighbours); 4-bit drift (0.97, 88%), so a 4-bit table is built and searched with 4-bit only. The stored `embedding_model` names the variant (`…@mlx-q4`) |
+| `EMBED_MLX_BATCH_SIZE` | `1` | Texts per MLX forward pass; 1 was fastest (no padding work) |
+| `EMBED_MLX_CACHE_LIMIT_MB` | `1024` | Freed GPU memory MLX may keep. Uncapped, a 4.6 GB q4 model grew to 15.6 GB over 30 texts |
+| `EMBED_MLX_MEMORY_LIMIT_MB` | `0` | Hard cap on MLX memory (0 = none). `tools/sim_ingest.py` sets it to emulate a smaller Mac's GPU limit |
 | `EMBED_TOKEN_BUCKET_STEP` | `0` | Padded token lengths: `0` = powers of two (64, 128, 256, …); `N` = multiples of N. On MPS keep `0`: 64-token steps grew memory with every new shape (measured 2026-12-05) |
 
 ## Chunking
@@ -119,6 +124,9 @@ The code is the same on every machine; only environment variables differ.
 | Machine | Suggested overrides |
 |---|---|
 | Apple Silicon (M4 Pro, 48 GB) | None. Device resolves to `mps`. Measured with 6 workers: 1 to 5 GB per worker, about 13 GB of device memory for the embedder at `MPS_MAX_BATCH_SIZE=32`. Lower `NUM_WORKERS` if memory is tight |
+| Apple Silicon, 16 GB (e.g. M2) | `EMBED_BACKEND=mlx EMBED_QUANT=4bit NUM_WORKERS=1 PDF_WINDOW_PAGES=20 WORKER_RECYCLE_MB=3500`. fp16 (about 16 GB) and 8-bit (about 9.7 GB) do not fit beside macOS and a worker. Dummy run at 1/5 size: embedder 5.8 GB, worker up to 6.0 GB, pipeline peak 12.4 GB (54 s over the 10.5 GB budget, one heavy PDF). Estimated 3.7 h for the reference batch on a base M2 |
+| Apple Silicon, 24 GB | `EMBED_BACKEND=mlx EMBED_QUANT=8bit NUM_WORKERS=1`. Run `tools.machine_check` to confirm |
+| Any Mac | `uv run python -m tools.machine_check [--as m2-16gb]` measures this machine and prints what fits and the predicted time. `EMBED_BACKEND=mlx` alone (fp16) gives the same vectors as torch, faster (0.60 vs 0.89 s per chunk on the M4 Pro) |
 | CUDA server | None for the device. Consider a larger `EMBED_BATCH_SIZE`, and `EMBED_FP16=true` after a quality check |
 | CPU only | Lower `EMBED_BATCH_SIZE`; expect slow embedding |
 
