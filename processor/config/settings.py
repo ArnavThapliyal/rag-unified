@@ -101,6 +101,19 @@ MPS_MAX_BATCH_SIZE = _env("MPS_MAX_BATCH_SIZE", 8, int)
 EMBED_FIXED_SHAPES = _env("EMBED_FIXED_SHAPES", "auto", str).lower()
 # Token lengths are padded up to: 0 = the next power of two (64, 128, 256, ...); N = the next multiple of N.
 EMBED_TOKEN_BUCKET_STEP = _env("EMBED_TOKEN_BUCKET_STEP", 0, int)
+# Embedding backend: torch (sentence-transformers; cuda / mps / cpu) or mlx (Apple silicon only, pipeline/mlx_embed.py).
+# At full precision both give the same vectors (cosine 1.0000); mlx was 39% faster per chunk and ~10 GB smaller
+# on an M4 Pro (2026-12-06). The default stays torch until mlx has had a full ingest; the 16 GB profile uses mlx.
+EMBED_BACKEND = _env("EMBED_BACKEND", "torch", str).lower()
+# mlx only: quantise the weights in memory to 8 or 4 bits (none = fp16). Quantised vectors differ slightly, so a
+# table is built and searched with one variant; the stored embedding_model names it (e.g. ...@mlx-q8).
+EMBED_QUANT = _env("EMBED_QUANT", "none", str).lower()
+EMBED_MLX_BATCH_SIZE = _env("EMBED_MLX_BATCH_SIZE", 1, int)  # batch 1 was fastest on MLX (no padding work)
+# mlx only: cap on MLX's memory in MB (0 = none). Emulates a smaller Mac, whose GPU may use ~2/3 of its RAM.
+EMBED_MLX_MEMORY_LIMIT_MB = _env("EMBED_MLX_MEMORY_LIMIT_MB", 0, int)
+# mlx only: how much freed GPU memory MLX may keep for reuse, in MB. Uncapped, the cache grew a 4.6 GB q4 model to
+# 15.6 GB over 30 texts (2026-12-06), which a 16 GB Mac cannot afford.
+EMBED_MLX_CACHE_LIMIT_MB = _env("EMBED_MLX_CACHE_LIMIT_MB", 1024, int)
 
 # ---- chunking ---------------------------------------------------------------
 

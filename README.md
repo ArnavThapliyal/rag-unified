@@ -56,6 +56,25 @@ unified memory. On 48 GB, keep the processor at its default `MAX_WORKERS=4` and 
 LM Studio before a large ingest (the Qwen3-Embedding-8B embedder alone uses about 15–20 GB, each docling worker 1–12 GB on big PDFs; on
 48 GB, `NUM_WORKERS=3` for a big ingest leaves room).
 
+**Smaller Macs.** `cd processor && uv run python -m tools.machine_check` measures this Mac (parse speed, and the
+embedder at fp16, 8-bit and 4-bit through MLX) and prints which settings fit its memory and how long the reference
+batch would take; add `--as m2-16gb` to see another Mac's figures scaled from this one. On 16 GB only the 4-bit
+embedder fits, with one worker:
+
+```bash
+# processor/.env for a 16 GB Mac
+EMBED_BACKEND=mlx
+EMBED_QUANT=4bit
+NUM_WORKERS=1
+PDF_WINDOW_PAGES=20
+WORKER_RECYCLE_MB=3500
+```
+
+A 1/5 dummy run under that profile (`uv run python -m tools.sim_ingest --as m2-16gb`) peaked at 12.4 GB, over the
+10.5 GB budget for about a minute on one heavy PDF. A full batch is estimated at about 3.7 hours on a base M2
+(about 2 hours on the M4 Pro today). 4-bit vectors differ slightly from fp16 ones (cosine 0.97), so a 16 GB Mac
+builds its own table. See `docs/plans/05-16gb-macs-mlx-embedder.md`.
+
 ## Run
 
 Everything goes through `./rag`. Every step prints one JSON result and exits 0 (ok/noop/partial),

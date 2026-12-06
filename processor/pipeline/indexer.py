@@ -43,10 +43,11 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Set
 from config.settings import (
     EMBEDDER_LEAK_MB, LEAK_CHECK, MAIN_LEAK_MB, MEMORY_LOG_EVERY_FILES, MEMORY_PAUSE_FREE_PCT, WORKER_LEAK_MB,
     WORKER_RECYCLE_MB,
-    EMBED_QUEUE_MAX_BATCHES, EMBEDDING_MODEL, MAX_WORKERS, MP_START_METHOD, NUM_WORKERS, PIPELINE_VERSION, SCRATCH_DIR,
+    EMBED_QUEUE_MAX_BATCHES, MAX_WORKERS, MP_START_METHOD, NUM_WORKERS, PIPELINE_VERSION, SCRATCH_DIR,
     SCOPE_SKIP_OFFER_DOCUMENTS, TRIAGE_DIR, WORKER_STALL_TIMEOUT_SECONDS, WRITE_MAX_ROWS_PER_ADD,
 )
 from pipeline import memwatch, triage
+from pipeline.embedder import embedding_model_id
 from pipeline.leakwatch import Trend
 from pipeline.schema import Chunk, SourceDocument, build_record
 from pipeline.vector_store import VectorStore
@@ -112,7 +113,10 @@ class _EmbedderWatch:
                            f"down (now {after} MB)")
 
     def report(self) -> Dict[str, Any]:
-        return {**self.trend.report(), "batch_shapes": self.shapes, "cache_released": self.released}
+        return {**self.trend.report(), "batch_shapes": self.shapes, "cache_released": self.released,
+                "encode_seconds": round(float(getattr(self.embedder, "busy_seconds", 0.0) or 0.0), 1),
+                "texts_encoded": int(getattr(self.embedder, "texts_encoded", 0) or 0),
+                "backend": getattr(self.embedder, "backend", None)}
 
 
 # =============================================================================
@@ -232,7 +236,7 @@ class _Run:
         try:
             records = [
                 build_record(doc, chunk, vector, ingested_at=self.ingested_at, ingest_run_id=self.run_id,
-                             embedding_model=EMBEDDING_MODEL, pipeline_version=PIPELINE_VERSION)
+                             embedding_model=embedding_model_id(), pipeline_version=PIPELINE_VERSION)
                 for chunk, vector in zip(chunks, vectors)
             ]
             buffer = self._buffers.setdefault(key, [])

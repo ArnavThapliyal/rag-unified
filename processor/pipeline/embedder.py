@@ -16,18 +16,33 @@ product. There is no deduplication here: every chunk it is given is embedded.
 from __future__ import annotations
 
 import logging
+import time
 from typing import Any, List, Optional, Sequence
 
 import numpy as np
 
 from config.settings import (
-    EMBED_BATCH_SIZE, EMBED_DEVICE, EMBED_FIXED_SHAPES, EMBED_FP16, EMBED_TOKEN_BUCKET_STEP, EMBED_MAX_SEQ_LENGTH, EMBED_QUERY_PROMPT, EMBEDDING_DIM, EMBEDDING_MODEL,
-    MPS_EMPTY_CACHE_EVERY, MPS_MAX_BATCH_SIZE,
+    EMBED_BACKEND, EMBED_BATCH_SIZE, EMBED_DEVICE, EMBED_FIXED_SHAPES, EMBED_FP16, EMBED_MLX_BATCH_SIZE,
+    EMBED_MLX_CACHE_LIMIT_MB, EMBED_MLX_MEMORY_LIMIT_MB, EMBED_QUANT, EMBED_TOKEN_BUCKET_STEP, EMBED_MAX_SEQ_LENGTH, EMBED_QUERY_PROMPT,
+    EMBEDDING_DIM, EMBEDDING_MODEL, MPS_EMPTY_CACHE_EVERY, MPS_MAX_BATCH_SIZE,
 )
 
 logger = logging.getLogger(__name__)
 
 _NORM_TOLERANCE = 1e-3
+_QUANT_BITS = {"none": None, "": None, "fp16": None, "8bit": 8, "q8": 8, "8": 8, "4bit": 4, "q4": 4, "4": 4}
+
+
+def quant_bits(quant: str = EMBED_QUANT) -> Optional[int]:
+    if quant not in _QUANT_BITS:
+        raise ValueError(f"EMBED_QUANT must be none, 8bit or 4bit, not {quant!r}")
+    return _QUANT_BITS[quant]
+
+
+def embedding_model_id(backend: str = EMBED_BACKEND, quant: str = EMBED_QUANT) -> str:
+    """The name stored in every row. Quantised weights give different vectors, so they get their own name."""
+    bits = quant_bits(quant) if backend == "mlx" else None
+    return f"{EMBEDDING_MODEL}@mlx-q{bits}" if bits else EMBEDDING_MODEL
 
 
 def resolve_device(preferred: Optional[str] = EMBED_DEVICE) -> str:
@@ -80,19 +95,28 @@ def _fixed_shapes_default(device: str) -> bool:
 
 class Embedder:
     def __init__(self, model: Any = None, device: Optional[str] = None, batch_size: int = EMBED_BATCH_SIZE,
-                 fixed_shapes: Optional[bool] = None):
+                 fixed_shapes: Optional[bool] = None, backend: Optional[str] = None):
         """
         `model` is injectable for tests; anything with a sentence-transformers style encode().
         `fixed_shapes` defaults to on for MPS and off elsewhere (see _ROW_BUCKETS above).
+        `backend` is torch or mlx (default EMBED_BACKEND); mlx runs on Apple silicon only (pipeline/mlx_embed.py).
         """
         self.batch_size = max(1, batch_size)
         self._calls = 0
+        self.busy_seconds = 0.0  # time spent inside encode(): lets an ingest tell embedding time from parse time
+        self.texts_encoded = 0
         self.shapes_used: set = set()  # (rows, tokens) shapes sent to the model in fixed-shape mode
+        self.backend = (backend or EMBED_BACKEND).lower()
         if model is not None:
             self.device = device or "cpu"
             self._model = model
             self._fixed_shapes = bool(fixed_shapes)
             return
+        if self.backend == "mlx":
+            self._load_mlx()
+            return
+        if self.backend != "torch":
+            raise ValueError(f"EMBED_BACKEND must be torch or mlx, not {self.backend!r}")
 
         import torch
         from sentence_transformers import SentenceTransformer
@@ -118,6 +142,30 @@ class Embedder:
         if self.device == "mps":
             self.batch_size = min(self.batch_size, max(1, MPS_MAX_BATCH_SIZE))
 
+    def _load_mlx(self) -> None:
+        from pipeline import mlx_embed
+        from pipeline.model_locator import resolve
+
+        if not mlx_embed.available():
+            raise RuntimeError("EMBED_BACKEND=mlx needs the mlx and mlx-lm packages (Apple silicon only)")
+        found = resolve()
+        if not found.ok:
+            raise RuntimeError("EMBED_BACKEND=mlx needs the model on disk: "
+                               f"{'; '.join(found.problems) or 'not found'} (see ./rag model status)")
+        bits = quant_bits()
+        logger.info(f"loading {EMBEDDING_MODEL} from {found.source} with MLX"
+                    f"{f' quantised to {bits} bits' if bits else ' in fp16'}"
+                    f"{f', memory limit {EMBED_MLX_MEMORY_LIMIT_MB} MB' if EMBED_MLX_MEMORY_LIMIT_MB else ''}")
+        self._model = mlx_embed.MlxQwen3Embedding(str(found.source), bits=bits, max_seq_length=EMBED_MAX_SEQ_LENGTH,
+                                                  memory_limit_mb=EMBED_MLX_MEMORY_LIMIT_MB,
+                                                  cache_limit_mb=EMBED_MLX_CACHE_LIMIT_MB)
+        if self._model.get_embedding_dimension() != EMBEDDING_DIM:
+            raise ValueError(f"{EMBEDDING_MODEL} produces {self._model.get_embedding_dimension()}-dim vectors; "
+                             f"the schema expects {EMBEDDING_DIM}")
+        self.device = "mlx"
+        self._fixed_shapes = False
+        self.batch_size = max(1, EMBED_MLX_BATCH_SIZE)
+
     def encode_query(self, texts: Sequence[str]) -> np.ndarray:
         """Embed search queries: like encode(), with the model's query prompt prepended (EMBED_QUERY_PROMPT)."""
         prompt = self._query_prompt()
@@ -133,7 +181,14 @@ class Embedder:
         """Embed texts in length-sorted batches; rows come back in the input order."""
         if not texts:
             return np.zeros((0, EMBEDDING_DIM), dtype=np.float32)
+        started = time.perf_counter()
+        try:
+            return self._encode_sorted(texts)
+        finally:
+            self.busy_seconds += time.perf_counter() - started
+            self.texts_encoded += len(texts)
 
+    def _encode_sorted(self, texts: Sequence[str]) -> np.ndarray:
         order = sorted(range(len(texts)), key=lambda i: len(texts[i]), reverse=True)  # similar lengths -> less padding
         out = np.empty((len(texts), EMBEDDING_DIM), dtype=np.float32)
         batch_size = self.batch_size
@@ -224,6 +279,9 @@ class Embedder:
 
     def _empty_cache(self) -> None:
         try:
+            if self.device == "mlx":
+                self._model.empty_cache()
+                return
             import torch
 
             if self.device == "mps":
