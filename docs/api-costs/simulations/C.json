@@ -1,0 +1,175 @@
+{
+  "settings": {
+    "coverage": "dalalos",
+    "list_size_target": 300,
+    "enter_after": 2,
+    "exit_after": 2,
+    "history_years": 10,
+    "snapshot": "daily",
+    "qual_source": "free-reports",
+    "price_history_ranged": false,
+    "screen_pages_paid": true
+  },
+  "list_sizes_by_quarter": [
+    338,
+    330,
+    318,
+    323,
+    341
+  ],
+  "entries_by_quarter": [
+    338,
+    40,
+    37,
+    45,
+    53
+  ],
+  "months": [
+    {
+      "month": "2027-01",
+      "quant": 14221,
+      "qual": 8630,
+      "total": 22851,
+      "calls": 11482
+    },
+    {
+      "month": "2027-02",
+      "quant": 5568,
+      "qual": 1352,
+      "total": 6920,
+      "calls": 3194
+    },
+    {
+      "month": "2027-03",
+      "quant": 6179,
+      "qual": 2150,
+      "total": 8329,
+      "calls": 3656
+    },
+    {
+      "month": "2027-04",
+      "quant": 5269,
+      "qual": 1320,
+      "total": 6589,
+      "calls": 2793
+    },
+    {
+      "month": "2027-05",
+      "quant": 5995,
+      "qual": 1650,
+      "total": 7645,
+      "calls": 3684
+    },
+    {
+      "month": "2027-06",
+      "quant": 6076,
+      "qual": 2006,
+      "total": 8082,
+      "calls": 3506
+    },
+    {
+      "month": "2027-07",
+      "quant": 5746,
+      "qual": 1272,
+      "total": 7018,
+      "calls": 2874
+    },
+    {
+      "month": "2027-08",
+      "quant": 5965,
+      "qual": 1590,
+      "total": 7555,
+      "calls": 3594
+    },
+    {
+      "month": "2027-09",
+      "quant": 6066,
+      "qual": 2046,
+      "total": 8112,
+      "calls": 3476
+    },
+    {
+      "month": "2027-10",
+      "quant": 5184,
+      "qual": 1615,
+      "total": 6799,
+      "calls": 3177
+    },
+    {
+      "month": "2027-11",
+      "quant": 5843,
+      "qual": 1292,
+      "total": 7135,
+      "calls": 3174
+    },
+    {
+      "month": "2027-12",
+      "quant": 6759,
+      "qual": 2276,
+      "total": 9035,
+      "calls": 3940
+    }
+  ],
+  "year_total": 106070,
+  "month_1": 22851,
+  "usual_month_avg": 7094,
+  "refresh_month_avg": 8390,
+  "snapshots": 250,
+  "peak_month": {
+    "month": "2027-12",
+    "quant": 6759,
+    "qual": 2276,
+    "total": 9035,
+    "calls": 3940
+  },
+  "top_routes": [
+    [
+      "/screen",
+      58000
+    ],
+    [
+      "/stocks/{q}/events",
+      19639
+    ],
+    [
+      "/stocks/{q}/financials",
+      8180
+    ],
+    [
+      "/stocks/{q}/shareholding",
+      3496
+    ],
+    [
+      "/calendar",
+      3146
+    ],
+    [
+      "/stocks/{q}/documents",
+      2610
+    ],
+    [
+      "/stocks/{q}/financial-trends",
+      1980
+    ],
+    [
+      "/stocks/{q}/calls",
+      495
+    ],
+    [
+      "/stocks/{q}/calls/q0",
+      495
+    ],
+    [
+      "/stocks/{q}/calls/q1",
+      495
+    ],
+    [
+      "/stocks/{q}/calls/q2",
+      495
+    ],
+    [
+      "/stocks/{q}/calls/q3",
+      495
+    ]
+  ]
+}
