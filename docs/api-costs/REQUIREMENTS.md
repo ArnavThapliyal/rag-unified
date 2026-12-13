@@ -68,6 +68,41 @@ leaving, so more backfill.
 | Tijori Finance | Qualitative | No API; web app (10y statements, 6,000+ operating metrics) | — | — | — | 330 (₹3,500/yr) | Manual checking of your final 5 only |
 | MarketPing | Qualitative | Graded filings, AI concall summaries, 30,000+ reports/calls/decks; MCP only | MCP calls/day: Free 200, Investor 1,000, Trader 2,000, Elite 4,000 | Free–Investor | Trader (transcripts) | 0–599 (Elite 999; yearly 1,910 / 5,750 / 9,590) | Cheap qualitative extra; financials only from FY19 |
 
+Drishti's plans, from its pricing screenshot (2026-12-13):
+- **Sandbox:** free, 10 requests/min and 1,000/day, 1,000 trial credits once.
+- **Starter:** ₹2,000, 60/min and 60,000/day, WebSocket on 100 symbols, 10,000 credits per billing cycle.
+- **Pro:** ₹10,000, 180/min and 180,000/day, 1,000 symbols, 50,000 credits.
+- **Enterprise:** custom.
+
+The screenshot doesn't say whether unused credits carry over, or how many credits each kind of request costs.
+
+### Alternatives added 2026-12-13
+
+How much of our workload each one carries:
+- **On DalalOS:** 2,500–5,100 API calls a month (12,600 in month 1). Bulk `/screen` covers the whole market in
+  58 calls a day.
+- **Without a bulk screener:** a daily whole-market snapshot is ~5,700 calls a day (~125,000 a month). A weekly
+  snapshot is ~25,000 a month.
+
+"Shown" means a pricing screenshot shows it. "Claimed" means it comes only from the pasted list and hasn't been checked
+yet. Prices in dollars use ₹92.5/$.
+
+| Provider | Data | What we would use | Quota unit | Fits our usual month | Fits a refresh month | ₹ / month | Verdict |
+|---|---|---|---|---|---|---|---|
+| Tapetide | Both (claimed: ~8,000 NSE/BSE stocks, point-in-time `available_from` dates) | Statements, prices, screener, FII/DII (shown) through MCP | **MCP tool calls** (shown). Starter 400/day and 5,000/month; Pro 1,200/day and 20,000/month; **Pro+ 2,500/day and 50,000/month**. Pro+ includes "programmatic data access (personal, non-commercial use)"; the API is named only under Enterprise | Pro+, if a bulk screener exists. Per-stock snapshots break the 2,500/day cap | Pro+ (same condition) | Starter 499 · Pro 999 · **Pro+ 1,499** (yearly saves 40 %: ≈ 899/month, ≈ 10,790/year) | **Best alternative to check.** Unclear whether we can call it as a REST API rather than through MCP. Shareholding, pledge, delivery and filings text aren't confirmed |
+| FinEdge API | Mostly quantitative (claimed: 5,000+ companies, 500+ ratios, segment revenue) | Statements, ratios, prices | **Per minute only (shown):** 300 calls/min on every plan, no monthly cap shown | Yes: even 125,000 calls a month takes ~7 hours at 300/min | Yes | Free (ITC, Reliance and HDFC Bank only) · **Individual 2,000** (billed quarterly) · Professional 5,000 (billed yearly; a single-user licence for business use) · Enterprise 50,000+ | Volume is no problem, but it costs 3.4× DalalOS Pro. Shareholding, pledge and filings coverage need checking |
+| ROIC.AI | Quantitative + transcripts (claimed), global | Long statement history | Individual 300/min and 5 years of history; **Professional: unlimited requests, 40+ years**, earnings calendar, bulk fetching (shown) | Professional | Professional | Individual $24 (billed yearly; $29 monthly) ≈ 2,220 · **Professional $74 (billed yearly; $89 monthly) ≈ 6,850** | Prices are for personal use. "100 % market coverage" isn't shown to include NSE/BSE, and Indian shareholding, pledge and filings are unlikely. Use only if you need more than 10 years of history |
+| Financial Modeling Prep | Quantitative + transcripts, global | Prices, statements, transcripts | Calls/min: Starter 300, Premium 750, **Ultimate 3,000** (shown). Only Ultimate has "Global Coverage" | Ultimate | Ultimate | Ultimate $99 (billed yearly; $139 monthly) ≈ **9,160** | Costs 13× DalalOS Pro, and its depth of Indian data isn't verified. No Indian shareholding, pledge or announcements |
+| CMOTS | Both: India B2B feed (claimed: supplies data to brokers and to Trendlyne) | Everything, through a licensed feed | Contract | — | — | Quote only | A commercial licence. Over-sized for a personal screener |
+| Accord Fintech | Both: India B2B, REST + FTP | Everything | Contract | — | — | Quote only | Same as CMOTS |
+| CMIE Prowess | Both: 27,000+ listed and unlisted companies, decades of history | Long standardised history | Institutional licence | — | — | Quote only (typically lakhs a year) | The gold standard for Indian history, but priced for institutions |
+| NSE Data & Analytics | Primary exchange data | Official historical and corporate data | Vendor licence (published tariff) | — | — | Tariff PDF, institutional | Only needed to redistribute data. The free daily NSE files already cover what DalalOS can't |
+| LSEG (Refinitiv) | Global institutional; I/B/E/S consensus | Consensus estimates, point-in-time data | Enterprise | — | — | Claimed $15k–25k+ a year (≈ ₹1.1–1.9 lakh a month) | Out of scope on cost |
+| S&P Capital IQ | Global institutional | Same | Enterprise | — | — | Claimed $20k+ a year | Out of scope on cost |
+
+None of these is cheaper than DalalOS Pro billed yearly (≈ ₹7,000 a year) while also covering Indian shareholding,
+pledge, delivery and filings text. For the cost per year, see options 7–10 below.
+
 ## Cost per year
 
 | # | Option | Year 1 (₹) | Later years (₹) | Notes |
@@ -78,6 +113,10 @@ leaving, so more backfill.
 | 4 | DalalOS Business | 29,988 (yearly ≈ 25,000) | same | Not needed: our worst-case peak is under 10,000 a month |
 | 5 | DalalOS Pro (quant) + Drishti Starter (qual) | ≈ 31,000 | ≈ 31,000 | No advantage |
 | 6 | EODHD All-in-one + DalalOS Pro | ≈ 99,500 | ≈ 99,500 | EODHD can't replace DalalOS for Indian ownership and filings |
+| 7 | Tapetide Pro+, billed yearly | ≈ 10,790 | ≈ 10,790 | Only option near DalalOS's price. It only replaces DalalOS if the probe shows it serves REST, a bulk screener, shareholding and filings |
+| 8 | FinEdge Individual | 24,000 | 24,000 | No credit budgeting needed. The extra cost buys headroom we don't use (peak is 55 % of DalalOS Pro) |
+| 9 | ROIC.AI Professional, billed yearly | ≈ 82,100 ($888) | same | Only worth it for 40+ years of history |
+| 10 | FMP Ultimate, billed yearly | ≈ 1,09,900 ($1,188) | same | Global data we don't need |
 
 ## Recommendation
 
@@ -88,6 +127,10 @@ Business month (+₹1,800) does it.
 
 Use the free `/reports/{symbol}` for recurring qualitative checks if DalalOS confirms automated use is fine. Add
 Trendlyne Max (₹499) only if you want analyst consensus and forward P/E.
+
+**Fallback if DalalOS raises its price or drops a route:** Tapetide Pro+ (≈ ₹10,790 a year billed yearly). First
+confirm three things: it gives REST access on Pro+, it has a bulk screener, and it carries shareholding and pledge
+data. FinEdge Individual (₹24,000 a year) is the fallback when volume matters more than price.
 
 ## Corrections made after the 2026-12-13 cross-check
 
@@ -111,6 +154,7 @@ Trendlyne Max (₹499) only if you want analyst consensus and forward P/E.
 | Shareholding depth (Neon review) | same coverage as results | its own coverage (22 % to 2018, 69 % to 2022) |
 | Re-entering companies (Neon review) | history downloaded again | downloaded once |
 | Upper bound (Neon review) | coverage tied to DalalOS's shares only | scenario G: every company holds 10 years |
+| Alternative-provider list (2026-12-13) | "Better than DalalOS", sized for a 600-stock load of 14,000–24,000 a month | checked against the pricing screenshots. Tapetide's 50,000 are **MCP** calls with a 2,500/day cap, and the API is named under Enterprise. FinEdge's tiers are Individual / **Professional**, not "Pro". ROIC.AI is $24 / $74 billed yearly ($29 / $89 monthly), and transcripts and NSE coverage aren't shown. FMP needs Ultimate ($99 billed yearly) for global coverage. Our load is 300 companies and 2,500–5,100 calls a month |
 
 ## Sensitivity: how churn changes the bill (worst-case settings A)
 
