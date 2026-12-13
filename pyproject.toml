@@ -1,0 +1,34 @@
+[project]
+name = "stockpipe"
+version = "2.0.0"
+description = "DalalOS -> DuckDB -> screen -> local LLM report of 10 Indian stocks"
+readme = "README.md"
+license = "AGPL-3.0-or-later"
+requires-python = ">=3.11"
+dependencies = [
+    "duckdb>=1.1",
+    "httpx>=0.27",
+    "tenacity>=9.0",
+    "pydantic>=2.8",
+    "openai>=1.50",
+]
+
+[project.scripts]
+stockpipe = "stockpipe.__main__:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "respx>=0.21", "ruff>=0.6"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/stockpipe"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["docs/port"]

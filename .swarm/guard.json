@@ -1,0 +1,11 @@
+{
+  "protect": ["LICENSE", ".swarm/", ".git/", ".github/workflows/", "AGENTS.md", "CLAUDE.md",
+              "src/stockpipe/store/schema.sql", "src/stockpipe/store/db.py", "src/stockpipe/config.py",
+              "src/stockpipe/stepkit.py", "docs/dalalos/", "docs/port/"],
+  "deny": [
+    ["mcp\\.dalalos\\.in|dalalos\\.in", "real DalalOS calls spend credits: orchestrator only; mock HTTP with respx"],
+    ["keys\\.env|DALALOS_API_KEY=", "the API key is the user's secret"],
+    ["\\blms\\s+(load|unload)", "LM Studio models: orchestrator only"]
+  ],
+  "install": []
+}

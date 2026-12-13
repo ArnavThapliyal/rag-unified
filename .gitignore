@@ -1,4 +1,3 @@
-# Top level only: collector/ and processor/ keep their own .gitignore files.
 __pycache__/
 *.py[cod]
 .venv/
@@ -9,9 +8,7 @@ __pycache__/
 .env.*
 !.env.example
 
-# unified runtime state
-logs/*
-!logs/.gitkeep
-
-# throwaway E2E audit runs
-audit_runs/
+# runtime state
+data/
+reports/
+logs/
